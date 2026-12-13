@@ -8,17 +8,24 @@ import java.util.Random;
  * holds at the start of a turn. Its genes are drawn from the alphabet of a chromosome of its
  * stimulus, the actions that make sense for what it watches — a chromosome for a plant cannot
  * split and one for another bacterium cannot eat — and never from the symbols of a chain of plants
- * or of carnivore genes.
+ * or of carnivore genes. A chromosome with no genes at all is still a chromosome: it queues
+ * nothing, and it can fill again by mutation.
  */
 final class Chromosome {
     /** Shortest run of actions a chromosome is born with. */
     private static final int MIN_GENES = 4;
     /** Longest run of actions a chromosome is born with. */
     private static final int MAX_GENES = 8;
-    /** An empty run, for a chromosome the other parent does not have. */
+    /** An empty run: a chromosome nobody has given a gene to yet, which queues nothing. */
     private static final Action[] EMPTY = new Action[0];
     /** Chance, in percent, that one gene of a child becomes another action at random. */
     private static final int MUTATION_PERCENT = 1;
+    /**
+     * Chance, in percent, that a chromosome the dice leave empty is born with one random action of
+     * its alphabet. Without it an emptied chromosome is a dead end — the genes it can have are the
+     * ones its parents gave it —, so a trait a lineage had lost could never come back.
+     */
+    private static final int BIRTH_PERCENT = 1;
 
     private final Stimulus stimulus;
     private final Action[] genes;
@@ -38,23 +45,27 @@ final class Chromosome {
         return new Chromosome(stimulus, genes);
     }
 
+    /** A chromosome with no genes yet: the stimulus it watches and nothing to queue. */
+    static Chromosome empty(Stimulus stimulus) {
+        return new Chromosome(stimulus, EMPTY);
+    }
+
     /**
      * One chromosome of a child. The two parents are walked in parallel and one die is thrown on
      * every gene: the dominant one is taken by default, one gene in five comes from the other
-     * parent, one in twenty comes from both and one in twenty disappears. A parent that has no gene
-     * there gives nothing, so the dice also decide the genes the two runs do not share, which is
-     * what keeps the runs from growing without end. A chromosome a parent does not have counts as
-     * an empty run, so all its genes go through the same dice. Once the run is built, every gene has
-     * {@link #MUTATION_PERCENT} in a hundred of becoming another action at random, whatever it was
-     * before, drawn from the alphabet of the actions of the stimulus it watches.
+     * parent, one in twenty comes from both and one in twenty disappears. A run only one parent has
+     * goes through the same dice, which is what keeps the runs from growing without end.
+     *
+     * <p>The chromosome itself is never lost, not even when the dice take every gene: it is handed
+     * on empty, and an empty run is born with one random gene of its alphabet {@link #BIRTH_PERCENT}
+     * times in a hundred, so a chromosome a lineage had emptied can fill again. Once the run is
+     * built, every gene has {@link #MUTATION_PERCENT} in a hundred of becoming another action at
+     * random, whatever it was before, drawn from the alphabet of the actions of the stimulus it
+     * watches.
      */
     static Chromosome mix(Chromosome one, Chromosome other, Random random) {
-        if (one == null && other == null) {
-            return null;
-        }
-        Stimulus stimulus = one != null ? one.stimulus : other.stimulus;
-        Action[] dominant = one == null ? EMPTY : one.genes;
-        Action[] far = other == null ? EMPTY : other.genes;
+        Action[] dominant = one.genes;
+        Action[] far = other.genes;
         if (random.nextBoolean()) {
             Action[] swap = dominant;
             dominant = far;
@@ -82,15 +93,28 @@ final class Chromosome {
             }
         }
         if (genes == 0) {
-            return null;
+            return new Chromosome(one.stimulus, born(one.stimulus, random));
         }
-        Action[] all = Alphabet.actions(stimulus);
+        Action[] all = Alphabet.actions(one.stimulus);
         for (int i = 0; i < genes; i++) {
             if (random.nextInt(100) < MUTATION_PERCENT) {
                 mix[i] = all[random.nextInt(all.length)];
             }
         }
-        return new Chromosome(stimulus, Arrays.copyOf(mix, genes));
+        return new Chromosome(one.stimulus, Arrays.copyOf(mix, genes));
+    }
+
+    /**
+     * The genes a chromosome the dice left empty is born with: usually none, but one action of its
+     * alphabet at random {@link #BIRTH_PERCENT} times in a hundred, so that a chromosome that has
+     * lost every gene is not a dead end and a trait a lineage lost can still turn up in it.
+     */
+    private static Action[] born(Stimulus stimulus, Random random) {
+        if (random.nextInt(100) >= BIRTH_PERCENT) {
+            return EMPTY;
+        }
+        Action[] all = Alphabet.actions(stimulus);
+        return new Action[] {all[random.nextInt(all.length)]};
     }
 
     Stimulus getStimulus() {

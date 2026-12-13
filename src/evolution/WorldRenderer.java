@@ -1,6 +1,8 @@
 package evolution;
 
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.Random;
 
@@ -23,7 +25,9 @@ final class WorldRenderer {
     private final int height;
     private final int cellSize;
     private CellGrid cells;
-    private Simulation simulation = new Simulation(new Random());
+    private Simulation simulation;
+    /** Seed the world was started with: the same seed starts the same world again. */
+    private long seed;
     private final WritableImage frameImage;
     private final PixelWriter pixelWriter;
 
@@ -40,10 +44,12 @@ final class WorldRenderer {
         frameImage = new WritableImage(width, height);
         pixelWriter = frameImage.getPixelWriter();
 
+        seed = new Random().nextLong();
         initialize();
     }
 
     private void initialize() {
+        simulation = new Simulation(new Random(seed));
         simulation.initialize(cells);
         renderFrame();
     }
@@ -57,11 +63,21 @@ final class WorldRenderer {
         simulation.step(cells, iterations);
     }
 
-    /** Throws the world away and starts it over from the beginning. */
+    /** Throws the world away and starts it over from the beginning with a new seed. */
     void reset() {
+        reset(new Random().nextLong());
+    }
+
+    /** Throws the world away and starts it over from the beginning with the given seed. */
+    void reset(long seed) {
+        this.seed = seed;
         cells = new CellGrid(width, height, cellSize);
-        simulation = new Simulation(new Random());
         initialize();
+    }
+
+    /** Seed the world was started with: the same seed starts the same world again. */
+    long getSeed() {
+        return seed;
     }
 
     /** Counts of the living bacteria for the counters: see {@link Simulation#census()}. */
@@ -77,6 +93,36 @@ final class WorldRenderer {
     /** Cells of the world holding meat: see {@link CellGrid#meatCells()}. */
     int meatCells() {
         return cells.meatCells();
+    }
+
+    /** Columns of cells of the world. */
+    int columns() {
+        return cells.columns();
+    }
+
+    /** Rows of cells of the world. */
+    int rows() {
+        return cells.rows();
+    }
+
+    /**
+     * The bacteria anchored inside a square of {@code side} by {@code side} cells, the given cell
+     * its top left one, in the order the grid keeps them. The inspector reads the world through
+     * this instead of walking every bacterium.
+     */
+    List<Organism> organismsIn(int cellX, int cellY, int side) {
+        List<Organism> found = new ArrayList<>();
+        int lastY = Math.min(cellY + side, cells.rows());
+        int lastX = Math.min(cellX + side, cells.columns());
+        for (int y = cellY; y < lastY; y++) {
+            for (int x = cellX; x < lastX; x++) {
+                List<Organism> near = cells.organismsAt(x, y);
+                if (near != null) {
+                    found.addAll(near);
+                }
+            }
+        }
+        return found;
     }
 
     /** One picture of the current state of the world. */

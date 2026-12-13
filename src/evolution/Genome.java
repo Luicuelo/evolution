@@ -4,9 +4,9 @@ import java.util.Arrays;
 import java.util.Random;
 
 /**
- * What a bacterium is born with: a chromosome for some of the stimuli, one of them always for no
- * stimulus at all, the chain of plant genes it can use and the chain of carnivore genes. One
- * chromosome per stimulus at most.
+ * What a bacterium is born with: one chromosome per stimulus — empty where the genome has not been
+ * given a gene for it yet —, the chain of plant genes it can use and the chain of carnivore genes.
+ * No chromosome is ever missing: an empty one queues nothing, but it is there to fill again.
  *
  * <p>Every trait is a chain of genes, and the trait is the share of each symbol in it: the affinity
  * of a plant is the share of that plant in the plant chain, so the three affinities always add up
@@ -50,7 +50,7 @@ final class Genome {
     private final float blue;
     /** Share of carnivore, from 0 to 1: a full one uses no plant at all and lives on meat. */
     private final float carnivore;
-    /** Chromosome of each stimulus, by its ordinal; null where there is none. */
+    /** Chromosome of each stimulus, by its ordinal: empty where it has no gene yet. */
     private final Chromosome[] chromosomes = new Chromosome[Stimulus.values().length];
 
     private Genome(byte[] plants, byte[] carnivores, Chromosome[] chromosomes) {
@@ -77,15 +77,21 @@ final class Genome {
     }
 
     /**
-     * A genome the world is seeded with, born at random: a few of the senses, each with a random
-     * run of actions, the run for no stimulus at all, which every genome has, a chain of plant
-     * genes with a single blue one in twenty, so that a world starts with no lineage fit for the
-     * blue plant, and a chain of carnivore genes with a single carnivore one in eleven. Any blue
-     * lineage or any carnivore that shows up later has come out of its own mutation and of the
-     * selection of the world.
+     * A genome the world is seeded with, born at random: five of the senses, drawn at random, each
+     * with a run of random actions, the run for no stimulus at all, which every genome has, and
+     * every other chromosome of the genome empty, so that the traits the seed does not carry can
+     * still turn up in it later. A chain of plant genes with a single blue one in twenty, so that a
+     * world starts with no lineage fit for the blue plant, and a chain of carnivore genes with a
+     * single carnivore one in eleven. Any blue lineage or any carnivore that shows up later has
+     * come out of its own mutation and of the selection of the world. Both chains are shuffled
+     * afterwards, because their genes are bags of symbols with no place of their own: the order
+     * the dice take them in when two chains are mixed must not tie a symbol to one slot.
      */
     static Genome random(Random random) {
         Chromosome[] chromosomes = new Chromosome[Stimulus.values().length];
+        for (Stimulus stimulus : Stimulus.values()) {
+            chromosomes[stimulus.ordinal()] = Chromosome.empty(stimulus);
+        }
         Stimulus[] senses = SENSES.clone();
         for (int i = senses.length - 1; i > 0; i--) {
             int draw = random.nextInt(i + 1);
@@ -105,13 +111,27 @@ final class Genome {
         plants[SEED_PLANTS - 1] = Alphabet.BLUE;
         byte[] carnivores = new byte[SEED_CARNIVORES];
         carnivores[SEED_CARNIVORES - 1] = Alphabet.CARNIVORE;
+        shuffle(plants, random);
+        shuffle(carnivores, random);
         return new Genome(plants, carnivores, chromosomes);
+    }
+
+    /** Puts the genes of one chain in a random order, so that no symbol has a slot of its own. */
+    private static void shuffle(byte[] genes, Random random) {
+        for (int i = genes.length - 1; i > 0; i--) {
+            int draw = random.nextInt(i + 1);
+            byte swap = genes[i];
+            genes[i] = genes[draw];
+            genes[draw] = swap;
+        }
     }
 
     /**
      * Genome of a child: one chromosome per stimulus, merged with the one the other parent has, and
      * the two chains of genes merged the same way and with the same dice, so a lineage keeps the
-     * share of plant it fits and can move it, a gene at a time, towards the plants that feed it.
+     * share of plant it fits and can move it, a gene at a time, towards the plants that feed it. No
+     * chromosome is lost: the one the dice empty is handed on empty, and the default run, which
+     * every genome has, is taken from the parent when the mix leaves it with nothing.
      */
     Genome child(Genome mother, Random random) {
         Chromosome[] children = new Chromosome[chromosomes.length];
@@ -119,7 +139,7 @@ final class Genome {
             children[i] = Chromosome.mix(chromosomes[i], mother.chromosomes[i], random);
         }
         int none = Stimulus.NONE.ordinal();
-        if (children[none] == null) {
+        if (children[none].size() == 0) {
             children[none] = chromosomes[none];    // the default run is never lost
         }
         byte[] plantGenes = mixed(plants, mother.plants, Alphabet.PLANTS, random);
@@ -208,9 +228,19 @@ final class Genome {
         throw new IllegalArgumentException("gene out of its alphabet: " + gene);
     }
 
-    /** Chromosomes it has, one slot per stimulus, null where there is none. */
+    /** One slot per stimulus, empty where the genome has no gene for it yet. */
     Chromosome[] chromosomes() {
         return chromosomes;
+    }
+
+    /** The plant genes, in the order they were inherited, one per unit of plant. */
+    byte[] plants() {
+        return plants;
+    }
+
+    /** The genes of the carnivore chain, in the order they were inherited, one per unit. */
+    byte[] carnivores() {
+        return carnivores;
     }
 
     /**

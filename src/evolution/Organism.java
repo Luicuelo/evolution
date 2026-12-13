@@ -41,9 +41,14 @@ final class Organism {
             return ALL[(ordinal() + ALL.length - 1) % ALL.length];
         }
 
-        /** Cells one step along this direction moves, the horizontal one first. */
-        int[] move() {
-            return new int[] {dx, dy};
+        /** Cells one step along this direction moves, the horizontal one. */
+        int dx() {
+            return dx;
+        }
+
+        /** Cells one step along this direction moves, the vertical one. */
+        int dy() {
+            return dy;
         }
     }
 
@@ -68,6 +73,17 @@ final class Organism {
 
     /** Picture that draws it, the same instance for every bacterium of its kind. */
     private final Sprite sprite;
+
+    /** Number the world gave it when it was born: every bacterium has its own, from one up. */
+    private final long id;
+
+    /**
+     * Numbers of the two parents its genome was mixed from: the bacterium that split and the
+     * partner it split with. A bacterium born by fission is its own two parents; one the world was
+     * seeded with has none and carries zero in both.
+     */
+    private final long father;
+    private final long mother;
 
     /** What it is born with: the chromosomes it reads and the plants it can use. */
     private final Genome genome;
@@ -98,9 +114,12 @@ final class Organism {
      */
     private int actionsPerTick = 1;
 
-    Organism(Sprite sprite, Genome genome) {
+    Organism(Sprite sprite, Genome genome, long id, long father, long mother) {
         this.sprite = sprite;
         this.genome = genome;
+        this.id = id;
+        this.father = father;
+        this.mother = mother;
         this.color = color(genome);
     }
 
@@ -123,6 +142,21 @@ final class Organism {
 
     Sprite getSprite() {
         return sprite;
+    }
+
+    /** Number the world gave it when it was born: the one the inspector shows and follows. */
+    long getId() {
+        return id;
+    }
+
+    /** Number of the bacterium that split to make it, or zero if the world was seeded with it. */
+    long getFather() {
+        return father;
+    }
+
+    /** Number of the partner its other half came from, or zero if it had no parents. */
+    long getMother() {
+        return mother;
     }
 
     Genome getGenome() {

@@ -15,9 +15,12 @@ enum Action {
     /** Eat every plant around. */
     EAT(15),
     /** Attack every bacterium around: the share of carnivore is the chance of hurting each one. */
-    ATTACK(15),
-    /** Split into a child. */
-    SPLIT(180);
+    ATTACK(5),
+    /**
+     * Split into a child: the young leaves with this plus the attempt, so the two together are
+     * what a birth takes from the parent and nothing is made or destroyed.
+     */
+    SPLIT(175);
 
     /** Energy the action takes away from the bacterium that runs it. */
     private final int cost;

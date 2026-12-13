@@ -8,10 +8,13 @@ import java.util.Random;
  * The bacteria. Every {@link #TICKS_PER_TURN} ticks each of them reads its chromosomes, queues the
  * actions of those whose stimulus holds, and then runs one action per tick. When no chromosome of
  * the turn has anything to do, it runs its default chromosome instead. Energy is the fade of the
- * picture: it falls with time and with every action, rises with every plant or piece of meat eaten
- * and pays the split of a child. With a neighbour it splits sexually; on its own it can still
- * split by fission, rarely, being its own two parents. A bacterium that dies leaves meat where it
- * was anchored.
+ * picture: it falls with time and with every action, rises with every plant or piece of meat eaten,
+ * and pays every split attempt and the 175 of the division, which with the 5 of the attempt is
+ * what the child is born with, so a birth neither makes nor destroys energy. A bacterium that
+ * splits with little to spare comes out of it with a single point and dies on the next turn
+ * charge, which is the price of the child and not a bug. With a neighbour it splits sexually; on
+ * its own it can still split by fission, rarely, being its own two parents. A bacterium that dies
+ * leaves meat where it was anchored.
  *
  * <p>The world is closed: the column past the right edge is the first one and the row past the
  * bottom edge is the top one, so a bacterium never finds a wall. Everything that looks around an
@@ -27,7 +30,11 @@ final class Simulation {
     private static final int PLANT_WARM_UP = 400;
     /** Energy a bacterium spends every turn only by living. */
     private static final int ENERGY_PER_TURN = 2;
-    /** Energy the child of a split is born with. */
+    /**
+     * Energy the child of a split is born with: the 175 of the division plus the 5 of the attempt,
+     * so what the parent paid to try is not lost but handed to the child and a birth neither makes
+     * nor destroys energy.
+     */
     private static final int CHILD_ENERGY = 180;
     /** Units of life that make one unit of energy, so a plant is worth a few meals. */
     private static final int LIFE_PER_ENERGY = 1;
@@ -49,19 +56,35 @@ final class Simulation {
      */
     private static final float MEAT_WORTH = 1.4f;
     /** Energy an attack takes away from each bacterium it hurts. */
-    private static final int ATTACK_DAMAGE = 60;
+    private static final int ATTACK_DAMAGE = 120;
     /** Cells around the anchor where the stimuli and the food are looked for. */
     private static final int INFLUENCE = 2;
     /**
      * Share of carnivore from which a bacterium counts as a carnivore and not a herbivore, which
-     * also decides whose corpse is the small one and whom an attack leaves alone.
+     * also decides whose corpse is the small one and whom an attack leaves alone. It was four
+     * tenths and it is three and a half since 2026-12-14: meat eaters are few and the bar decides
+     * how wide their side of the divide is, so the ones between the two bars pair with them and
+     * are no longer hurt by an attack, at the price of leaving the small corpse of one cell
+     * instead of the four of a herbivore.
      */
-    private static final float CARNIVORE_SHARE = 0.4f;
+    private static final float CARNIVORE_SHARE = 0.35f;
     /**
      * Chance, in percent, that a bacterium with no partner splits on its own: fission is rare, so
-     * a lonely lineage grows slowly instead of exploding.
+     * a lonely lineage grows slowly instead of exploding. It was one and it is two since
+     * 2026-12-14, because the one was not enough to bring the carnivores back: a lone lineage of
+     * fifteen tries a turn comes off about one turn in seven at one and about one in four at two.
      */
-    private static final int FISSION_PERCENT = 1;
+    private static final int FISSION_PERCENT = 2;
+    /**
+     * Energy a split attempt takes away, whatever comes of it: a third of a mouthful. A split is
+     * tried once per gene that queues it, so without this the extra attempts of a long run of
+     * splits cost nothing and every one of them is another free die of fission; with it, a genome
+     * pays for the attempts it makes and not only for the child it gets. It was eight and before
+     * that fifteen, and it is five because a lone carnivore has no partner and only splits by
+     * fission, so it pays many attempts that come to nothing: at five a full bacterium fits
+     * fifteen tries in a turn.
+     */
+    private static final int ATTEMPT_COST = 5;
     /** Bacteria the world starts with. */
     private static final int BACTERIA = 200;
     /** Cells tried to find a plant for a bacterium to be born on before taking any cell. */
@@ -76,12 +99,17 @@ final class Simulation {
     private final List<Organism> bacteria = new ArrayList<>();
     /** Children born since the world started: over the population, the turns the world has taken. */
     private long births;
+    /** Number the next bacterium will get: every creature of the world has one of its own. */
+    private long nextId = 1;
     /** Sums of the share of blue plant and of carnivore of the living bacteria, kept up to date. */
     private double sumBlue;
     private double sumCarnivore;
     /** Sums of the share of blue plant and of carnivore of every child ever born. */
     private double bornBlue;
     private double bornCarnivore;
+    /** Cell of the nearest target found by {@link #find}, kept here so that a search does not allocate. */
+    private int targetX;
+    private int targetY;
 
     /**
      * @param random the one source of chance of the simulation, injected so that a run can be
@@ -98,7 +126,7 @@ final class Simulation {
         Sprite sprite = new SpriteFactory().getBacteria();
         Organism.Direction[] directions = Organism.Direction.values();
         for (int i = 0; i < BACTERIA; i++) {
-            Organism bacterium = new Organism(sprite, Genome.random(random));
+            Organism bacterium = new Organism(sprite, Genome.random(random), nextId++, 0, 0);
             bacterium.setDirection(directions[random.nextInt(directions.length)]);
             place(cells, bacterium);
             cells.addOrganism(bacterium);
@@ -147,7 +175,11 @@ final class Simulation {
             bacterium.startTurn();
             boolean queued = false;
             for (Chromosome chromosome : bacterium.getGenome().chromosomes()) {
-                if (chromosome != null && find(cells, bacterium, chromosome.getStimulus()) != null) {
+                // An empty chromosome queues nothing, so it is not a turn either: the default run,
+                // and not a bacterium standing still, is what a genome with no gene for what it
+                // sees falls back on.
+                if (chromosome.size() > 0
+                        && senses(cells, bacterium, chromosome.getStimulus())) {
                     bacterium.queue(chromosome);
                     queued = true;
                 }
@@ -209,7 +241,7 @@ final class Simulation {
             }
             case SPLIT -> {
                 if (!split(cells, bacterium)) {
-                    return true;        // a split that does not happen costs nothing
+                    return true;        // an attempt that comes to nothing is paid inside split
                 }
             }
         }
@@ -219,12 +251,14 @@ final class Simulation {
 
     /** Faces the target of one stimulus, or the other way round when the action asks for it. */
     private void turn(CellGrid cells, Organism bacterium, Stimulus stimulus, boolean away) {
-        int[] target = find(cells, bacterium, stimulus);
-        if (target == null) {
+        if (stimulus == Stimulus.ALONE) {
+            return;                 // there is no target to face: it only holds when nobody is around
+        }
+        if (!find(cells, bacterium, stimulus)) {
             return;
         }
-        int dx = sign(bacterium.getX(), target[0], cells.columns()) + 1;
-        int dy = sign(bacterium.getY(), target[1], cells.rows()) + 1;
+        int dx = sign(bacterium.getX(), targetX, cells.columns()) + 1;
+        int dy = sign(bacterium.getY(), targetY, cells.rows()) + 1;
         Organism.Direction towards = TOWARDS[dy][dx];
         if (towards != null) {
             bacterium.setDirection(away ? towards.opposite() : towards);
@@ -268,11 +302,15 @@ final class Simulation {
      * Hurts the bacteria around the anchor, one roll each: the share of carnivore of the genome is
      * the chance of hurting each one, and what is won is life taken away from it. A bacterium left
      * with no life dies on its next tick and leaves its meat on the ground, where the attacker can
-     * eat it. Carnivores are left alone, so they never kill each other.
+     * eat it. A herbivore skips the attack: it does nothing and costs nothing, so an attack gene in
+     * its genome does not tax it. Carnivores are left alone, so they never kill each other.
      *
      * @return whether there was a bacterium to hurt, in which case the attack is paid for
      */
     private boolean attack(CellGrid cells, Organism bacterium) {
+        if (kind(bacterium) == Stimulus.HERBIVORE) {
+            return false;               // a herbivore skips the attack and pays nothing for it
+        }
         float carnivore = bacterium.getGenome().getCarnivore();
         boolean aimed = false;
         for (int offsetY = -INFLUENCE; offsetY <= INFLUENCE; offsetY++) {
@@ -301,14 +339,21 @@ final class Simulation {
     /**
      * Splits in two: the child is born next to it. With a bacterium around, the genome is the one
      * both parents make together; on its own, the bacterium is its own two parents and fission
-     * happens only {@link #FISSION_PERCENT} in a hundred of the attempts.
+     * happens only {@link #FISSION_PERCENT} in a hundred of the attempts. Either way the child is
+     * numbered and carries the numbers of its two parents, so a lineage can be walked back.
      *
-     * @return whether the child was born, in which case the split is paid for
+     * @return whether the child was born, in which case the 175 of the division are paid on top of
+     *         the attempt; the attempt itself is paid whether a child comes of it or not, but only
+     *         when the price of the two is covered, so a split the bacterium cannot afford is not
+     *         tried nor paid. There is no reserve on top: a bacterium that tries with the gate and
+     *         little else pays the two and is left with a single point of energy, so it dies on the
+     *         next turn charge and the birth is paid with the parent
      */
     private boolean split(CellGrid cells, Organism bacterium) {
-        if (bacterium.getEnergy() <= Action.SPLIT.getCost()) {
+        if (bacterium.getEnergy() <= Action.SPLIT.getCost() + ATTEMPT_COST) {
             return false;
         }
+        bacterium.setEnergy(bacterium.getEnergy() - ATTEMPT_COST);
         Organism partner = findBacterium(cells, bacterium, Stimulus.BACTERIUM);
         if (partner == null && random.nextInt(100) >= FISSION_PERCENT) {
             return false;
@@ -316,7 +361,9 @@ final class Simulation {
         int[] room = freeCell(cells, bacterium);
         Genome genome = bacterium.getGenome().child(
                 partner == null ? bacterium.getGenome() : partner.getGenome(), random);
-        Organism child = new Organism(bacterium.getSprite(), genome);
+        long parent = bacterium.getId();
+        Organism child = new Organism(bacterium.getSprite(), genome, nextId++, parent,
+                partner == null ? parent : partner.getId());
         child.setDirection(bacterium.getDirection());
         child.setX(room[0]);
         child.setY(room[1]);
@@ -368,24 +415,77 @@ final class Simulation {
     }
 
     /**
-     * Looks for the nearest thing one stimulus watches, inside the influence of the anchor and
-     * round the edges of the world as well, and answers its cell, or null when there is none.
-     * {@link Stimulus#ALONE} is the other way round: it holds when no bacterium is around, and
-     * answers the anchor itself, which has no direction to turn towards.
+     * Whether one stimulus holds around the anchor, inside its influence: only whether something
+     * the stimulus watches is there, not where or which, so the search stops at the first thing it
+     * finds. {@link Stimulus#ALONE} is the other way round: it holds when nothing else is around.
      */
-    private int[] find(CellGrid cells, Organism bacterium, Stimulus stimulus) {
+    private boolean senses(CellGrid cells, Organism bacterium, Stimulus stimulus) {
         if (stimulus == Stimulus.ALONE) {
-            return findBacterium(cells, bacterium, Stimulus.HERBIVORE) == null
-                    && findBacterium(cells, bacterium, Stimulus.CARNIVORE) == null
-                    ? new int[] {bacterium.getX(), bacterium.getY()} : null;
+            return alone(cells, bacterium);
         }
+        Stimulus wanted = stimulus == Stimulus.BACTERIUM ? kind(bacterium) : stimulus;
+        boolean watchesBacterium = wanted == Stimulus.HERBIVORE || wanted == Stimulus.CARNIVORE;
+        for (int offsetY = -INFLUENCE; offsetY <= INFLUENCE; offsetY++) {
+            int y = wrap(bacterium.getY() + offsetY, cells.rows());
+            for (int offsetX = -INFLUENCE; offsetX <= INFLUENCE; offsetX++) {
+                int x = wrap(bacterium.getX() + offsetX, cells.columns());
+                if (watchesBacterium) {
+                    List<Organism> near = cells.organismsAt(x, y);
+                    if (near == null) {
+                        continue;
+                    }
+                    for (int i = 0; i < near.size(); i++) {
+                        Organism other = near.get(i);
+                        if (other != bacterium && kind(other) == wanted) {
+                            return true;
+                        }
+                    }
+                } else if (holds(cells, stimulus, x, y)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Whether no other bacterium stands around the anchor: what {@link Stimulus#ALONE} watches. */
+    private static boolean alone(CellGrid cells, Organism bacterium) {
+        for (int offsetY = -INFLUENCE; offsetY <= INFLUENCE; offsetY++) {
+            int y = wrap(bacterium.getY() + offsetY, cells.rows());
+            for (int offsetX = -INFLUENCE; offsetX <= INFLUENCE; offsetX++) {
+                List<Organism> near = cells.organismsAt(
+                        wrap(bacterium.getX() + offsetX, cells.columns()), y);
+                if (near == null) {
+                    continue;
+                }
+                for (int i = 0; i < near.size(); i++) {
+                    if (near.get(i) != bacterium) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Looks for the nearest thing one stimulus watches, inside the influence of the anchor and
+     * round the edges of the world as well, and keeps its cell in {@link #targetX} and
+     * {@link #targetY}, which the next search overwrites. {@link Stimulus#ALONE} has no target to
+     * face and is never looked for here.
+     */
+    private boolean find(CellGrid cells, Organism bacterium, Stimulus stimulus) {
         if (stimulus == Stimulus.BACTERIUM || stimulus == Stimulus.HERBIVORE
                 || stimulus == Stimulus.CARNIVORE) {
             Organism other = findBacterium(cells, bacterium, stimulus);
-            return other == null ? null : new int[] {other.getX(), other.getY()};
+            if (other == null) {
+                return false;
+            }
+            targetX = other.getX();
+            targetY = other.getY();
+            return true;
         }
         int closest = Integer.MAX_VALUE;
-        int[] found = null;
         for (int offsetY = -INFLUENCE; offsetY <= INFLUENCE; offsetY++) {
             int y = wrap(bacterium.getY() + offsetY, cells.rows());
             for (int offsetX = -INFLUENCE; offsetX <= INFLUENCE; offsetX++) {
@@ -396,11 +496,12 @@ final class Simulation {
                 int distance = Math.max(Math.abs(offsetX), Math.abs(offsetY));
                 if (distance < closest) {
                     closest = distance;
-                    found = new int[] {x, y};
+                    targetX = x;
+                    targetY = y;
                 }
             }
         }
-        return found;
+        return closest != Integer.MAX_VALUE;
     }
 
     /**
@@ -489,18 +590,18 @@ final class Simulation {
 
     /** Moves a bacterium one cell the way it faces, over the edges of the closed world. */
     private static void move(CellGrid cells, Organism bacterium) {
-        int[] step = bacterium.getDirection().move();
-        cells.moveOrganism(bacterium, wrap(bacterium.getX() + step[0], cells.columns()),
-                wrap(bacterium.getY() + step[1], cells.rows()));
+        Organism.Direction direction = bacterium.getDirection();
+        cells.moveOrganism(bacterium, wrap(bacterium.getX() + direction.dx(), cells.columns()),
+                wrap(bacterium.getY() + direction.dy(), cells.rows()));
     }
 
     /** A cell next to the bacterium to be born at: one of the eight around it, picked at random. */
     private int[] freeCell(CellGrid cells, Organism bacterium) {
         Organism.Direction[] directions = Organism.Direction.values();
-        int[] step = directions[random.nextInt(directions.length)].move();
+        Organism.Direction direction = directions[random.nextInt(directions.length)];
         return new int[] {
-                wrap(bacterium.getX() + step[0], cells.columns()),
-                wrap(bacterium.getY() + step[1], cells.rows())
+                wrap(bacterium.getX() + direction.dx(), cells.columns()),
+                wrap(bacterium.getY() + direction.dy(), cells.rows())
         };
     }
 

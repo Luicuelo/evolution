@@ -43,8 +43,8 @@ chromosome, so it is never left standing still until it starves.
 | `TURN_RIGHT` | 1    | turns one step clockwise                               |
 | `TURN_LEFT`  | 1    | turns one step anticlockwise                           |
 | `EAT`        | 15   | eats the plants and the meat around                    |
-| `ATTACK`     | 15   | hurts the bacteria around                              |
-| `SPLIT`      | 180  | splits in two: sexual with a partner, fission on its own |
+| `ATTACK`     | 5    | hurts the bacteria around                              |
+| `SPLIT`      | 175  | splits in two: sexual with a partner, fission on its own |
 
 The stimuli and the food are looked for in the five by five cells around the anchor, over
 the edges of the world as well.
@@ -54,17 +54,23 @@ the edges of the world as well.
   life times that share — a plant 1.05 times over, meat 1.4 — so a genome fit for a plant
   eats most of them and a genome unfit for it leaves them standing.
 - **Attack**: every bacterium around is hurt with the chance of the share of carnivore,
-  sixty points of energy each, and a bacterium left without energy dies on its next tick.
-  Carnivores are left alone, so they never kill each other, and an attack that finds no
-  herbivore to hurt costs nothing.
-- **Split**: needs more than 180 energy. With another bacterium of the same kind within two
-  cells it is sexual: that partner is the other parent the child takes half of its genome
-  from, and a herbivore only pairs with herbivores while a carnivore only pairs with
-  carnivores. With no same-kind bacterium within two cells it is fission: the bacterium is
-  its own two parents and the same recombination runs with itself on both sides, but only one
-  attempt in a hundred comes off, so a lonely lineage grows slowly instead of exploding.
-  Either way the child is born next to it with 180 energy and does not act until the next
-  turn, and a split that does not happen costs nothing.
+  a hundred and twenty points of energy each, and a bacterium left without energy dies on its
+  next tick. Only a carnivore attacks: a herbivore skips the action with no effect and no
+  cost, so an attack gene does not tax it. Carnivores are left alone, so they never kill each
+  other, and an attack that finds no herbivore to hurt costs nothing.
+- **Split**: needs more than 180 energy: 5 for the attempt and 175 for the division, with
+  nothing kept on top, so a bacterium that splits with little to spare comes out of it with a
+  single point of energy and dies on the next turn charge: a birth can be paid with the
+  parent. With another bacterium of the same kind within two cells it is sexual: that partner
+  is the other parent the child takes half of its genome from, and a herbivore only pairs with
+  herbivores while a carnivore only pairs with carnivores. With no same-kind bacterium within
+  two cells it is fission: the bacterium is its own two parents and the same recombination runs
+  with itself on both sides, but only two attempts in a hundred come off, so a lonely lineage
+  grows slowly instead of exploding. Either way the child is born next to it with 180 energy —
+  the 175 of the division and the 5 of the attempt — and does not act until the next turn, so a
+  birth neither makes nor destroys energy. The 5 of the attempt is paid whatever comes of it,
+  so a genome pays for every split gene it queues and not only for the child that comes out; a
+  split the bacterium has not energy for is not attempted and costs nothing.
 
 ## The dead
 
@@ -77,18 +83,23 @@ dead: a herbivore leaves 678, a carnivore at half leaves 89 and a pure one leave
 
 ## The genome
 
-One chromosome per stimulus at most, out of any plant, a yellow, a green or a blue one,
-meat, another bacterium of the same kind, a herbivore, a carnivore, being alone, or nothing
-at all. Being alone holds when no other bacterium is within two cells, and is the stimulus
-through which an isolated bacterium queues a split of its own. The carnivore and herbivore
-stimuli still see the other kind even though it is no partner, so a genome can learn to turn
-away from what would eat it. A genome is born with five of them — always including the run
-for nothing — and every chromosome holds a run of four to eight actions.
+One chromosome per stimulus — out of any plant, a yellow, a green or a blue one, meat,
+another bacterium of the same kind, a herbivore, a carnivore, being alone, or nothing at
+all — and no genome is ever without one of them. Being alone holds when no other bacterium
+is within two cells, and is the stimulus through which an isolated bacterium queues a split
+of its own. The carnivore and herbivore stimuli still see the other kind even though it is
+no partner, so a genome can learn to turn away from what would eat it. A genome is born
+with a run of four to eight actions in five of the nine chromosomes, drawn at random, always
+including the run for nothing; the other chromosomes are born empty, and an empty one queues
+nothing.
 
 A child mixes the chromosomes of its two parents gene by gene: seven genes in ten from
 the dominant parent, two in ten from the other, one in twenty from both and one in twenty
-dropped; after that, one gene in a hundred goes through the die of the mutation, which gives it
-another action, drawn evenly among all of them.
+dropped. No chromosome is lost, not even when the dice take every gene: it is handed on
+empty, and an empty chromosome is born with one action of its own alphabet at random one
+time in a hundred, so a trait a lineage had lost can turn up in it again. After that, one
+gene in a hundred goes through the die of the mutation, which gives it another action, drawn
+evenly among all of them.
 
 Plants and carnivory are chains of genes as well. One gene of the plant chain is a plant, and
 the affinity of a plant is the share of its gene in the chain, so the three affinities always
@@ -112,24 +123,91 @@ pure carnivore, whose corpse is worth nothing.
 
 The world is seeded with a chain of twenty plant genes, one of them the blue plant, and eleven
 carnivore genes, one of them a carnivore, so it starts with no lineage fit for the blue plant
-and none that lives on meat. A bacterium counts as a carnivore from four tenths of the share of
-carnivore, and the same line decides whose corpse is the small one and whom an attack leaves
+and none that lives on meat. Both chains are shuffled at seeding, because their genes are bags
+with no place of their own: the mix takes them by position, so a symbol left at the end would be
+tied to one slot. A bacterium counts as a carnivore from three and a half tenths of the share
+of carnivore, and the same line decides whose corpse is the small one and whom an attack leaves
 alone.
 
 ## The window
 
-`Start`, `Pause`, `Iteration` and `Restart`, with the counters on the right: living
-bacteria by the plant they are fittest for, the carnivores apart, the plants by species
-and the cells holding meat. The counters are kept up to date as the grid changes, so
-counting never walks the world at paint time.
+`Start`, `Pause`, `Iteration`, `Restart`, `Copy` and `Paste`, with a column on the right: the
+tool of the moment on top and the counters under it — living bacteria by the plant they are
+fittest for, the carnivores apart, the plants by species and the cells holding meat. The
+counters are kept up to date as the grid changes, so counting never walks the world at paint
+time. The toolbar shows the seed the world was started with: `Copy` takes it to the clipboard
+and `Paste` starts the world over with the seed the clipboard holds, which is the seed
+`Headless` takes as well, so a run seen in the window repeats in the console.
+
+## The tools
+
+The **chart** keeps one column of the plot per sample and paints eight series in it, so that the
+plot says which one wins ground as the run goes: a dot on every column and a segment from the
+column to the one before it, so a jump between two samples is a line and not a hole. The series
+are the living bacteria of each plant species and the carnivores, and the cells of plant of each
+species and of meat. The four series of a family share a fixed top of
+their own — 2 000 bacteria and 80 000 cells — and the top is never moved: a value paints at the
+fraction of the height its top says, so a dot already painted stays put, and a value over its top
+is painted on the top edge. The tops are round numbers a little over what long runs reach — some
+1 600 bacteria, 65 000 cells of plant and 38 000 of meat in thirty thousand ticks. A sample is
+read every second of the world and the history is a ring of as many samples as the plot has
+columns, the last 328 samples, near 19 700 ticks — five and a half minutes of world —, so a
+longer run slides its oldest column out.
+Under the plot a box per series switches it on and off, so the column can be left to the two
+curves being compared; the legend gives the current value of each series, its top, and in grey
+the ones switched off.
+
+The **inspector** is the other tool and takes the place of the chart. With the world paused,
+the left button marks a square of ten by ten cells that follows the mouse and the right button
+drops it; Start drops it too and gives the column back to the chart. The panel lists the
+bacteria anchored inside — number, cell, energy and the share of each symbol of the two chains
+— and under the list it writes the detail of the chosen one: its number, the numbers of its two
+parents, its energy, cell and direction, the share of every symbol, the two chains gene by gene
+and every chromosome with the run of actions it queues, an empty one as a dash. Actions are
+written with two letters and explained in a glossary at the foot of the panel, so that a run of
+eight of them fits in a line; the share of a plant the carnivore leaves is not written, because
+it is the share of the plant times one less the share of carnivore.
+
+Every bacterium is numbered when it is born and carries the numbers of the two parents its
+genome was mixed from: the bacterium that split and the partner it split with — in a fission
+both are that same one — and zero in both when the world was seeded with it. The dead are not
+kept, so a number can be read long after it can no longer be opened.
 
 ## A note on the numbers
 
 Nothing here is calibrated. A sexual split needs a partner within two cells, so a world
 that thins out reproduces more slowly — but an isolated bacterium can still split by
-fission one attempt in a hundred, so a handful of survivors can crawl back instead of
-dying out for good. Mutation alone still drags any composition towards the uniform one — a third
-of each plant, half carnivores — because the die is symmetric: the even fifth of it keeps a chain
+fission two attempts in a hundred, so a handful of survivors can crawl back instead of
+dying out for good. Each attempt costs 5, so the run of splits a genome queues is paid for
+gene by gene and not only by the child that comes out; the attempt is cheap because a lone
+carnivore has no partner and pays many attempts that come to nothing — a full bacterium fits
+fifteen tries in a turn at 5 with the gate at 180, eleven with the gate at 200, seven at 8 and
+three at 15, so a lonely lineage throws the die of fission fifteen times a turn instead of
+three. That charge alone does not hold the trait down: what decides it is whether the price of
+the child is above or below what the child is worth. At 210, with the child at 180 and the
+attempt at 30, the share of split genes in the run for being alone sat near two fifths instead
+of the five sixths it reached for free; with the division at 150 and the child at 180 the price
+fell below what the child is worth, the world gained fifteen of energy with every birth and the
+share climbed to seven eighths; with the child at 165 the birth neither makes nor destroys
+energy, the price is the worth, and the share settles near two thirds. Five seeds of twenty
+thousand ticks: fifty-one thousand births and two hundred meat eaters on average, against five
+under the dearer rule. The division is at 175 and the child at 180, so the price of a birth is
+the worth again and the gate is the 180 it was before the attempt was ever charged; what the
+five of the attempt add is a tax on the tries that come to nothing. The die of fission was the
+last neck: five seeds of fifteen thousand ticks end with carnivores in all five worlds and the
+children as carnivorous as the living, 0.28, against two worlds and 0.10 with the die at one in
+a hundred. Attack costs 5 since a herbivore skips it with no effect and no cost, so only a
+carnivore hunts and the gene does not tax the herbivores that carry it. An attack hurts for
+120 where it used to hurt for 60: five seeds of fifteen thousand ticks end with 488 meat
+eaters on average, 5 of 5 over 10 and 4 of 5 over 50, 1 191 bacteria and the children as
+carnivorous as the living, 0.249 against 0.250 — where 60 ended with 231, 4 of 5 over 10, 664
+bacteria and the children below the living, 0.21 against 0.31. One seed of the five explodes
+to 1 760 carnivores of 2 077 and another stays at 20. Shuffling the chains at seeding draws more
+dice, so those five seeds are other worlds: with the shuffle they end with 187 meat eaters on
+average, 4 of 5 over 10 and 2 of 5 over 50, 686 bacteria, and the children behind the living in
+carnivory, 0.17 against 0.19 (6, 154, 42, 709 and 22 in the five seeds).
+Mutation alone still drags any composition towards the uniform one — a third of each plant,
+half carnivores — because the die is symmetric: the even fifth of it keeps a chain
 from fixing on one symbol for good, and the four fifths that follow the share only scale how fast
 the chain wanders. With no selection at all, ten populations of two hundred reach a third of blue
 and half carnivores in about a thousand generations, and a genome with a single blue gene loses it
@@ -192,10 +270,11 @@ canvas, and invalid values fall back to their defaults with a message on standar
 
 ## Headless run
 
-The engine — everything but `Evolution` and `WorldRenderer` — compiles and runs with no
-JavaFX at all. `Headless` steps a seeded world and writes the counters as CSV to standard
-output every thousand ticks; the same seed gives the same run. The first argument is the
-random seed, the second the number of ticks. Columns:
+The engine — everything but the four window classes, `Evolution`, `WorldRenderer`,
+`Chart` and `Inspector` — compiles and runs with no JavaFX at all. `Headless` steps a
+seeded world and writes the counters as CSV to standard output every thousand ticks;
+the same seed gives the same run. The first argument is the random seed, the second
+the number of ticks. Columns:
 `tick,bacteria,yellow,green,blue,carnivores,plants,meat,births,meanBlue,meanCarnivore,bornBlue,bornCarnivore`.
 
 The last four are the genotype: the mean share of blue plant and of carnivore of the living
@@ -223,11 +302,13 @@ java -cp out-engine evolution.Headless 1 20000
 ```
 src/
     evolution/
-        Evolution.java     window, toolbar, counters and the animation loop
+        Evolution.java     window, toolbar, counters, the tools and the animation loop
         WorldRenderer.java uploads the painted framebuffer to the canvas
         CellGrid.java      framebuffer, layers of plants and meat, organisms by cell
-        Simulation.java    turns, actions, death, meat, the world's own clock
-        Organism.java      one bacterium: place, direction, energy, queue, colour
+        Simulation.java    turns, actions, death, meat, numbers of the organisms, the clock
+        Organism.java      one bacterium: number, parents, place, direction, energy, colour
+        Chart.java         the counters of the world over time, one dot per sample
+        Inspector.java     the bacteria of the marked square and the detail of one
         Genome.java        plant and carnivore gene chains, chromosomes
         Chromosome.java    one stimulus and the run of actions it queues
         Alphabet.java      the symbols a gene can take, one alphabet per chain

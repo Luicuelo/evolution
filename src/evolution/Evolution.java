@@ -8,12 +8,18 @@ import javafx.geometry.Insets;
 import javafx.geometry.Orientation;
 import javafx.scene.Scene;
 import javafx.scene.canvas.Canvas;
+import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.Separator;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
+import javafx.scene.input.MouseButton;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.scene.paint.Color;
 import javafx.stage.Stage;
 
 /** Window, controls and application lifecycle. */
@@ -24,15 +30,32 @@ public class Evolution extends Application {
     private static final long MAX_FRAME_BYTES = 128L * 1024 * 1024;
     /** Simulation ticks that must elapse before the screen is painted again. */
     private static final int TICKS_PER_PAINT = 1;
+    /**
+     * Ticks between two samples of the chart: one second of the world at sixty ticks a second.
+     * The sample is taken by ticks and not by the clock, so that a seeded run repeats its chart.
+     */
+    private static final int TICKS_PER_SAMPLE = 60;
+    /** Cells of the side of the square the inspector reads: ten by ten. */
+    private static final int SQUARE_CELLS = 10;
 
     private final FrameTimer frameTimer = new FrameTimer();
     private WorldRenderer renderer;
+    private GraphicsContext worldGraphics;
+    private Chart chart;
+    private Inspector inspector;
     private AnimationTimer animationTimer;
     private int ticksSincePaint;
+    private int cellSize;
+    /** Top left cell of the marked square, or -1 in both when no square is marked. */
+    private int squareX = -1;
+    private int squareY = -1;
     private Button startButton;
     private Button pauseButton;
     private Button iterationButton;
     private Button restartButton;
+    private Button copyButton;
+    private Button pasteButton;
+    private Label seedLabel;
     private Label iterationLabel;
     private Label populationLabel;
     private Label yellowLabel;
@@ -64,17 +87,36 @@ public class Evolution extends Application {
         }
 
         Canvas canvas = new Canvas(width, height);
-        renderer = new WorldRenderer(canvas.getGraphicsContext2D(), width, height, cellSize);
+        worldGraphics = canvas.getGraphicsContext2D();
+        this.cellSize = cellSize;
+        renderer = new WorldRenderer(worldGraphics, width, height, cellSize);
+        chart = new Chart();
+        inspector = new Inspector();
+        inspector.setVisible(false);
+        StackPane tools = new StackPane(chart, inspector);
+        canvas.setOnMousePressed(event -> {
+            if (event.getButton() == MouseButton.SECONDARY) {
+                clearSquare();
+            } else {
+                markSquare(event.getX(), event.getY());
+            }
+        });
+        canvas.setOnMouseDragged(event -> markSquare(event.getX(), event.getY()));
 
         startButton = new Button("Start");
         pauseButton = new Button("Pause");
         iterationButton = new Button("Iteration");
         restartButton = new Button("Restart");
+        copyButton = new Button("Copy");
+        pasteButton = new Button("Paste");
+        seedLabel = new Label();
         iterationLabel = new Label();
         startButton.setOnAction(event -> startAnimation());
         pauseButton.setOnAction(event -> pauseAnimation());
         iterationButton.setOnAction(event -> advance(iterations));
         restartButton.setOnAction(event -> restart());
+        copyButton.setOnAction(event -> copySeed());
+        pasteButton.setOnAction(event -> pasteSeed());
 
         populationLabel = new Label();
         yellowLabel = new Label();
@@ -92,14 +134,16 @@ public class Evolution extends Application {
                 new Separator(Orientation.HORIZONTAL), meatLabel);
         counters.setPadding(new Insets(4, 8, 4, 8));
         counters.setMinWidth(150);
+        // The tool of the moment sits over the counters: the plot, or the detail of the square.
+        VBox side = new VBox(tools, counters);
 
         HBox toolbar = new HBox(6, startButton, pauseButton, iterationButton, restartButton,
-                iterationLabel);
+                copyButton, pasteButton, seedLabel, iterationLabel);
         toolbar.setPadding(new Insets(4, 8, 4, 8));
         BorderPane root = new BorderPane();
         root.setCenter(canvas);
         root.setBottom(toolbar);
-        root.setRight(counters);
+        root.setRight(side);
 
         animationTimer = new AnimationTimer() {
             /**
@@ -113,11 +157,12 @@ public class Evolution extends Application {
                     for (int i = 0; i < ticks; i++) {
                         renderer.step(iterations);
                         iterations++;
+                        sample();
                     }
                     ticksSincePaint += ticks;
                     if (ticksSincePaint >= TICKS_PER_PAINT) {
                         ticksSincePaint = 0;      // at most one picture per pulse
-                        renderer.paint();
+                        paintWorld();
                         iterationLabel.setText("Iteration: " + iterations);
                         updateCounters();
                     }
@@ -129,6 +174,8 @@ public class Evolution extends Application {
         };
         updateControls();
         updateCounters();
+        seedLabel.setText("Seed: " + renderer.getSeed());
+        sample();
         stage.setTitle("Evolution");
         stage.setScene(new Scene(root));
         stage.setResizable(false);
@@ -156,6 +203,7 @@ public class Evolution extends Application {
         frameTimer.reset();
         ticksSincePaint = 0;
         running = true;
+        clearSquare();          // the tools of the pause give the column back to the chart
         updateControls();
         animationTimer.start();
     }
@@ -170,22 +218,118 @@ public class Evolution extends Application {
     private void advance(long tick) {
         renderer.step(tick);
         iterations++;
-        renderer.paint();
+        paintWorld();
+        sample();
         iterationLabel.setText("Iteration: " + iterations);
         updateCounters();
     }
 
-    /** Starts the world over from the beginning, running or paused as it was. */
+    /** Starts the world over from the beginning, running or paused as it was, with a new seed. */
     private void restart() {
+        renderer.reset();
+        restartWorld();
+    }
+
+    /** Starts the world over from the beginning with the given seed, running or paused as it was. */
+    private void restart(long seed) {
+        renderer.reset(seed);
+        restartWorld();
+    }
+
+    private void restartWorld() {
         animationTimer.stop();
         ticksSincePaint = 0;
         iterations = 0;
-        renderer.reset();
+        chart.reset();
+        clearSquare();
+        seedLabel.setText("Seed: " + renderer.getSeed());
+        sample();
         updateControls();
         updateCounters();
         if (running) {
             startAnimation();
         }
+    }
+
+    /** Copies the seed of the world to the clipboard, so the run can be started again from it. */
+    private void copySeed() {
+        ClipboardContent content = new ClipboardContent();
+        content.putString(Long.toString(renderer.getSeed()));
+        Clipboard.getSystemClipboard().setContent(content);
+    }
+
+    /** Starts the world over with the seed on the clipboard, if the clipboard holds one. */
+    private void pasteSeed() {
+        String text = Clipboard.getSystemClipboard().getString();
+        if (text == null) {
+            return;
+        }
+        try {
+            restart(Long.parseLong(text.trim()));
+        } catch (NumberFormatException exception) {
+            System.err.println("The clipboard does not hold a seed: " + text);
+        }
+    }
+
+    /**
+     * One picture of the world, with the square of the inspector marked over it when there is one
+     * and the list of the bacteria under it read again: the world moves on between pictures.
+     */
+    private void paintWorld() {
+        renderer.paint();
+        if (squareX < 0) {
+            return;
+        }
+        worldGraphics.setStroke(Color.WHITE);
+        worldGraphics.setLineWidth(1);
+        worldGraphics.strokeRect(squareX * cellSize + 0.5, squareY * cellSize + 0.5,
+                SQUARE_CELLS * cellSize - 1, SQUARE_CELLS * cellSize - 1);
+        inspector.show(renderer.organismsIn(squareX, squareY, SQUARE_CELLS));
+    }
+
+    /**
+     * Reads one sample of the chart, one every {@link #TICKS_PER_SAMPLE} ticks: the living bacteria
+     * of each plant species and the carnivores, and the cells of plant of each species and of meat.
+     */
+    private void sample() {
+        if (iterations % TICKS_PER_SAMPLE != 0) {
+            return;
+        }
+        int[] census = renderer.census();
+        chart.record(census[0], census[1], census[2], census[3],
+                renderer.plants(CellGrid.YELLOW), renderer.plants(CellGrid.GREEN),
+                renderer.plants(CellGrid.BLUE), renderer.meatCells());
+        if (chart.isVisible()) {
+            chart.paint();
+        }
+    }
+
+    /**
+     * Moves the square of the inspector to the cell under the mouse, which is what marks it. The
+     * square only moves with the world stopped: a list that changes under the mouse is not a
+     * detail of anything.
+     */
+    private void markSquare(double pixelX, double pixelY) {
+        if (running) {
+            return;
+        }
+        squareX = Math.max(0, Math.min(renderer.columns() - SQUARE_CELLS,
+                (int) pixelX / cellSize));
+        squareY = Math.max(0, Math.min(renderer.rows() - SQUARE_CELLS,
+                (int) pixelY / cellSize));
+        chart.setVisible(false);
+        inspector.setVisible(true);
+        paintWorld();
+    }
+
+    /** Drops the square and gives the column back to the chart. */
+    private void clearSquare() {
+        squareX = -1;
+        squareY = -1;
+        inspector.setVisible(false);
+        chart.setVisible(true);
+        chart.paint();
+        paintWorld();
     }
 
     private void updateCounters() {
