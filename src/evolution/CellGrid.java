@@ -1,151 +1,463 @@
 package evolution;
 
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
+import java.util.Random;
 
 /**
- * The world in three layers. {@code background} keeps the palette index written into each cell,
- * and is the only layer {@link #set} and {@link #fill} write. {@code cells} is the layer that
- * gets painted: the background with every sprite stamped on top, and {@code intensities} keeps
- * how strongly each of those sprites paints its cells, all of it rebuilt by {@link #compose}.
+ * The picture of the world: a framebuffer of BGRA pixels, one block of {@code cellSize} by
+ * {@code cellSize} pixels per cell, plus the two layers of the background that are painted under
+ * the organisms: the plant that fills each cell and the life that plant still has.
+ *
+ * <p>{@link #paint} writes the colour of every cell — the colour of the empty grid mixed towards
+ * the colour of its plant by the life left — and then stamps each organism on top, with the colour
+ * the organism answers and the intensity of its frame faded by its own fade. The colour of a cell
+ * is worked out once, from the layers to the pixels, which is what the canvas shows.
+ *
+ * <p>The world is closed: right joins left and bottom joins top, so the plants of a patch grow
+ * across an edge as if the grid had no border, and the frame of a bacterium that lies over an edge
+ * is painted on both sides.
+ *
+ * <p>The organisms are kept twice: in the order they were added, which is the order they are
+ * painted in, and grouped by the cell their anchor falls on, which is how a search reads the
+ * neighbourhood of one cell instead of walking every bacterium in the world.
  */
 final class CellGrid {
-    /** Highest intensity a sprite paints a cell with. */
+    /** Highest intensity a cell is painted with: full life of a plant, full fade of an organism. */
     static final int MAX_INTENSITY = 255;
+    /**
+     * The three plants of the background, as palette indices: the dull version of each colour, so
+     * that no plant ever looks like the bright mix of lime, yellow and blue the bacteria paint.
+     */
+    static final int GREEN = WorldRenderer.Palette.DARKGREEN.getIndex();
+    static final int YELLOW = WorldRenderer.Palette.DARKGOLDENROD.getIndex();
+    static final int BLUE = WorldRenderer.Palette.DARKBLUE.getIndex();
+    /** The three plants, in the order a new island picks one of them. */
+    private static final int[] PLANTS = {GREEN, YELLOW, BLUE};
+    /** Life a plant cell loses every generation before the neighbours take their share. */
+    private static final int LIFE_PER_GENERATION = 4;
+    /** Extra life lost for each plant around a cell: the plants of a patch eat from the same patch. */
+    private static final int LIFE_PER_NEIGHBOUR = 3;
+    /**
+     * Birth chance of one cell of the growth front, in percent, for a cell beside a plant with all
+     * its life: the chance falls with the life of the plant that reproduces, so an old plant
+     * barely gives birth.
+     */
+    private static final int BIRTH_PERCENT = 75;
+    /**
+     * Life under which a plant reproduces: a plant with more life than this is still a child and
+     * does not spread yet.
+     */
+    private static final int MATURE_LIFE = 200;
+    /** A new island is dropped every this many generations. */
+    private static final int GENERATIONS_PER_ISLAND = 7;
+    /** Cells a new island starts with, dropped inside a square of three by three. */
+    private static final int ISLAND_CELLS = 3;
+    /**
+     * Share of that life that is painted, in percent: a plant keeps its whole life but shows half of
+     * it, so that it stays behind the bacteria instead of competing with them.
+     */
+    private static final int PAINT_PERCENT = 50;
 
-    private final int[][] background;
-    /** Layer painted by the renderer: the background with the sprites on top. */
-    private final int[][] cells;
-    /** How much the colour of {@code cells} is dimmed, from 0 (not at all) to 255 (all). */
-    private final int[][] intensities;
-    /** Sprites in the order they were added: the first one that paints a cell wins. */
-    private final Map<Integer, Sprite> sprites = new LinkedHashMap<>();
-    private int nextId = 1;
-    /** Colour built by {@link #color}, kept to paint cells without allocating. */
+    private final int width;
+    private final int height;
+    private final int cellSize;
+    /** Pixels of the picture, one BGRA entry each, as the canvas wants them. */
+    private final byte[] frameBuffer;
+    /** Plant that fills each cell, as a palette index; 0 where the cell is empty. */
+    private final byte[][] background;
+    /** Life of the plant of each cell, from 0 (empty) to {@link #MAX_INTENSITY}; painted as fade. */
+    private final byte[][] state;
+    /** Life the plants have one generation later, copied over {@link #state} at the end. */
+    private final byte[][] nextState;
+    /** Generations grown so far: says every generation whether a new island is dropped. */
+    private int generations;
+    /** Organisms in the order they were added: the first one added is painted on top. */
+    private final List<Organism> organisms = new ArrayList<>();
+    /**
+     * The organisms of {@link #organisms} again, grouped by the cell their anchor falls on, so that
+     * a neighbourhood is read without walking the whole list. A cell nobody ever stood on holds
+     * no list at all.
+     */
+    private final List<Organism>[][] organismsOfCell;
+    /** Colour of the cell being written, kept to paint cells without allocating. */
     private final byte[] colorBuffer = new byte[WorldRenderer.BYTES_PER_PIXEL];
 
-    CellGrid(int rows, int columns) {
-        if (rows <= 0 || columns <= 0) {
-            throw new IllegalArgumentException("The grid needs at least one cell");
+    /**
+     * @param width    width of the picture in pixels
+     * @param height   height of the picture in pixels
+     * @param cellSize side of one cell in pixels
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    // The matrix of lists has to be built raw and cast: a type argument is not a class.
+    CellGrid(int width, int height, int cellSize) {
+        if (width <= 0 || height <= 0 || cellSize <= 0
+                || (long) width * height > Integer.MAX_VALUE / WorldRenderer.BYTES_PER_PIXEL) {
+            throw new IllegalArgumentException("The picture needs a positive size and cell size");
         }
-        background = new int[rows][columns];
-        cells = new int[rows][columns];
-        intensities = new int[rows][columns];
+        this.width = width;
+        this.height = height;
+        this.cellSize = cellSize;
+        // Rounding up includes the partial cells at the edges.
+        int columns = 1 + (width - 1) / cellSize;
+        int rows = 1 + (height - 1) / cellSize;
+        background = new byte[rows][columns];
+        state = new byte[rows][columns];
+        nextState = new byte[rows][columns];
+        organismsOfCell = (List<Organism>[][]) new List[rows][columns];
+        frameBuffer = new byte[width * height * WorldRenderer.BYTES_PER_PIXEL];
     }
 
     int rows() {
-        return cells.length;
+        return background.length;
     }
 
     int columns() {
-        return cells[0].length;
+        return background[0].length;
+    }
+
+    /** The pixels to show, already painted by the last call to {@link #paint}. */
+    byte[] frameBuffer() {
+        return frameBuffer;
     }
 
     /**
-     * Rebuilds the layer that gets painted: the background is copied over, the intensities are
-     * cleared, and then every sprite is stamped on its square. Painting the cells afterwards
-     * does not ask the sprites anything.
+     * Adds an organism; it stays under the ones added before it. The cell its anchor falls on must
+     * already be its own: the organism is indexed by it.
      */
-    void compose() {
-        for (int row = 0; row < background.length; row++) {
-            System.arraycopy(background[row], 0, cells[row], 0, background[row].length);
-            Arrays.fill(intensities[row], 0);
+    void addOrganism(Organism organism) {
+        organisms.add(organism);
+        cell(organism.getX(), organism.getY()).add(organism);
+    }
+
+    /** Forgets an organism, so that it is no longer painted nor found by a search. */
+    void removeOrganism(Organism organism) {
+        organisms.remove(organism);
+        organismsOfCell[organism.getY()][organism.getX()].remove(organism);
+    }
+
+    /**
+     * Moves the anchor of an organism to another cell, which is where a search finds it from then
+     * on. The organism keeps its place in the painting order.
+     */
+    void moveOrganism(Organism organism, int cellX, int cellY) {
+        organismsOfCell[organism.getY()][organism.getX()].remove(organism);
+        organism.setX(cellX);
+        organism.setY(cellY);
+        cell(cellX, cellY).add(organism);
+    }
+
+    /** Organisms whose anchor lies on one cell, or null when nobody stands there. */
+    List<Organism> organismsAt(int cellX, int cellY) {
+        return organismsOfCell[cellY][cellX];
+    }
+
+    /** The list of one cell, created the first time an organism stands on it. */
+    private List<Organism> cell(int cellX, int cellY) {
+        List<Organism> found = organismsOfCell[cellY][cellX];
+        if (found == null) {
+            found = new ArrayList<>();
+            organismsOfCell[cellY][cellX] = found;
         }
-        // Backwards, so that the sprite added first is stamped last and stays on top.
-        List<Sprite> ordered = new ArrayList<>(sprites.values());
-        for (int i = ordered.size() - 1; i >= 0; i--) {
-            stamp(ordered.get(i));
+        return found;
+    }
+
+    /** Plant that fills one cell, as a palette index, or 0 when the cell is empty. */
+    int plantAt(int cellX, int cellY) {
+        return state[cellY][cellX] == 0 ? 0 : background[cellY][cellX];
+    }
+
+    /** Takes the plant of one cell away, as a bacterium eating it does, and answers the life it had. */
+    int eat(int cellX, int cellY) {
+        int life = state[cellY][cellX] & 0xFF;
+        state[cellY][cellX] = 0;
+        background[cellY][cellX] = 0;
+        return life;
+    }
+
+    /**
+     * One generation of the background plants. Every cell is counted against the generation that
+     * ends, and the life of the generation that starts is left in {@link #nextState} until the
+     * whole grid has been worked out: what is written in one cell never counts for the next one.
+     *
+     * <p>An empty cell with one or two plants around it gives birth with {@link #BIRTH_PERCENT}
+     * scaled by the life of the plant that reproduces, so old plants barely spread, and a cell
+     * with three or more around it never does, which is what keeps an island from filling up:
+     * only its ragged front grows. A living cell loses {@link #LIFE_PER_GENERATION} plus
+     * {@link #LIFE_PER_NEIGHBOUR} for each plant around it, because the neighbours eat from the
+     * same patch, and it is empty again at zero.
+     */
+    void grow(Random random) {
+        if (generations % GENERATIONS_PER_ISLAND == 0) {
+            seed(random);
+        }
+        generations++;
+        nextGeneration(random);
+    }
+
+    /** Works out the whole grid one generation later and keeps it. */
+    private void nextGeneration(Random random) {
+        for (int cellY = 0; cellY < rows(); cellY++) {
+            for (int cellX = 0; cellX < columns(); cellX++) {
+                int neighbours = plantsAround(cellY, cellX);
+                int life = state[cellY][cellX] & 0xFF;
+                if (life != 0) {
+                    int left = life - LIFE_PER_GENERATION - neighbours * LIFE_PER_NEIGHBOUR;
+                    nextState[cellY][cellX] = (byte) Math.max(left, 0);
+                } else if (neighbours >= 1 && neighbours <= 2) {
+                    // The plant that reproduces is the most alive one around: old plants lose the race.
+                    int parent = parentAround(cellY, cellX);
+                    int chance = BIRTH_PERCENT * (parent >> 8) / MAX_INTENSITY;
+                    if (random.nextInt(100) < chance) {
+                        nextState[cellY][cellX] = (byte) MAX_INTENSITY;
+                        background[cellY][cellX] = (byte) parent;   // low byte: the species
+                    } else {
+                        nextState[cellY][cellX] = 0;
+                    }
+                } else {
+                    nextState[cellY][cellX] = 0;
+                }
+            }
+        }
+        for (int cellY = 0; cellY < rows(); cellY++) {
+            byte[] lifeRow = state[cellY];
+            byte[] nextRow = nextState[cellY];
+            byte[] plantRow = background[cellY];
+            for (int cellX = 0; cellX < columns(); cellX++) {
+                if (nextRow[cellX] == 0) {
+                    plantRow[cellX] = 0;    // no life left: the plant leaves the cell as well
+                }
+                lifeRow[cellX] = nextRow[cellX];
+            }
         }
     }
 
-    /** Writes the colour and the intensity of one sprite over the cells its square covers. */
-    private void stamp(Sprite sprite) {
-        int frame = sprite.getCurrentFrame();
-        int left = sprite.left();
-        int top = sprite.top();
-        int firstColumn = Math.max(0, left);
-        int lastColumn = Math.min(columns() - 1, left + sprite.getWidth() - 1);
-        int firstRow = Math.max(0, top);
-        int lastRow = Math.min(rows() - 1, top + sprite.getHeight() - 1);
-        for (int cellY = firstRow; cellY <= lastRow; cellY++) {
-            for (int cellX = firstColumn; cellX <= lastColumn; cellX++) {
-                int intensity = sprite.getIntensity(frame, cellX - left, cellY - top);
-                if (intensity != 0) {
-                    cells[cellY][cellX] = sprite.getColor();
-                    intensities[cellY][cellX] = intensity;
+    /** Plants around one cell: its eight neighbours, over the edges of the world as well. */
+    private int plantsAround(int cellY, int cellX) {
+        int above = cellY == 0 ? rows() - 1 : cellY - 1;
+        int below = cellY + 1 == rows() ? 0 : cellY + 1;
+        int left = cellX == 0 ? columns() - 1 : cellX - 1;
+        int right = cellX + 1 == columns() ? 0 : cellX + 1;
+        byte[] lifeAbove = state[above];
+        byte[] lifeRow = state[cellY];
+        byte[] lifeBelow = state[below];
+        return (lifeAbove[left] != 0 ? 1 : 0) + (lifeAbove[cellX] != 0 ? 1 : 0)
+                + (lifeAbove[right] != 0 ? 1 : 0) + (lifeRow[left] != 0 ? 1 : 0)
+                + (lifeRow[right] != 0 ? 1 : 0) + (lifeBelow[left] != 0 ? 1 : 0)
+                + (lifeBelow[cellX] != 0 ? 1 : 0) + (lifeBelow[right] != 0 ? 1 : 0);
+    }
+
+    /**
+     * Plant that reproduces into an empty cell: the mature plant around it with the most life,
+     * packed as {@code life << 8 | species}. Children and old plants lose to a mature one, so a
+     * cell beside a fresh ring of newborns barely gives birth. A cell that gives birth has at
+     * least one plant around it, so the search always finds an answer.
+     */
+    private int parentAround(int cellY, int cellX) {
+        int above = cellY == 0 ? rows() - 1 : cellY - 1;
+        int below = cellY + 1 == rows() ? 0 : cellY + 1;
+        int left = cellX == 0 ? columns() - 1 : cellX - 1;
+        int right = cellX + 1 == columns() ? 0 : cellX + 1;
+        byte[] lifeAbove = state[above];
+        byte[] lifeRow = state[cellY];
+        byte[] lifeBelow = state[below];
+        byte[] plantAbove = background[above];
+        byte[] plantRow = background[cellY];
+        byte[] plantBelow = background[below];
+        return Math.max(Math.max(alive(lifeAbove, plantAbove, left), alive(lifeAbove, plantAbove, cellX)),
+                Math.max(Math.max(alive(lifeAbove, plantAbove, right), alive(lifeRow, plantRow, left)),
+                        Math.max(Math.max(alive(lifeRow, plantRow, right), alive(lifeBelow, plantBelow, left)),
+                                Math.max(alive(lifeBelow, plantBelow, cellX),
+                                        alive(lifeBelow, plantBelow, right)))));
+    }
+
+    /**
+     * One neighbour packed as {@code life << 8 | species}, so that the biggest packed value is the
+     * neighbour with the most life. A neighbour that is not mature yet packs as zero, which is
+     * what an empty neighbour packs as well.
+     */
+    private static int alive(byte[] life, byte[] plants, int cellX) {
+        int neighbour = life[cellX] & 0xFF;
+        return neighbour < MATURE_LIFE ? neighbour << 8 | (plants[cellX] & 0xFF) : 0;
+    }
+
+    /** Drops a new island: a few cells of one plant, inside a square of three by three. */
+    private void seed(Random random) {
+        int species = PLANTS[random.nextInt(PLANTS.length)];
+        int centreX = random.nextInt(columns());
+        int centreY = random.nextInt(rows());
+        plant(centreX, centreY, species);
+        for (int cell = 1; cell < ISLAND_CELLS; cell++) {
+            int cellX = (centreX + random.nextInt(3) - 1 + columns()) % columns();
+            int cellY = (centreY + random.nextInt(3) - 1 + rows()) % rows();
+            plant(cellX, cellY, species);
+        }
+    }
+
+    /** Puts one cell of a plant on a cell of the grid, unless a plant is already there. */
+    private void plant(int cellX, int cellY, int species) {
+        if (state[cellY][cellX] == 0) {
+            background[cellY][cellX] = (byte) species;
+            state[cellY][cellX] = (byte) MAX_INTENSITY;
+        }
+    }
+
+    /**
+     * Paints the whole picture: the background first and every organism on top of it. Painting
+     * does not ask the model anything, so the picture is always the state of the last paint.
+     */
+    void paint() {
+        paintBackground();
+        // Backwards, so that the organism added first is stamped last and stays on top.
+        for (int i = organisms.size() - 1; i >= 0; i--) {
+            stamp(organisms.get(i));
+        }
+    }
+
+    /**
+     * Writes the colour of every cell of the background, one picture row at a time: the cells of
+     * a row lie next to each other in the framebuffer, so the pointer only moves forward. An
+     * empty cell takes the colour of the empty grid; a cell with a plant takes that colour mixed
+     * towards the colour of the plant by the life the plant still has.
+     */
+    private void paintBackground() {
+        byte[] empty = WorldRenderer.Palette.MATRIX[WorldRenderer.Palette.BACKGROUND.getIndex()];
+        for (int cellY = 0; cellY < rows(); cellY++) {
+            int startY = cellY * cellSize;
+            int cellHeight = Math.min(cellSize, height - startY);
+            for (int y = 0; y < cellHeight; y++) {
+                int position = (startY + y) * width * WorldRenderer.BYTES_PER_PIXEL;
+                for (int cellX = 0; cellX < columns(); cellX++) {
+                    byte[] color = plantColor(cellY, cellX, empty);
+                    // The last column of cells is short when the width is not a multiple.
+                    int blockPixels = Math.min(cellSize, width - cellX * cellSize)
+                            * WorldRenderer.BYTES_PER_PIXEL;
+                    int end = position + blockPixels;
+                    while (position < end) {
+                        frameBuffer[position++] = color[0];
+                        frameBuffer[position++] = color[1];
+                        frameBuffer[position++] = color[2];
+                        frameBuffer[position++] = color[3];
+                    }
                 }
             }
         }
     }
 
-    /** Index of one cell of the layer painted: the sprite on top of it, or the background. */
-    int index(int cellX, int cellY) {
-        return cells[cellY][cellX];
+    /**
+     * Writes the colour and the intensity of one organism over the cells its square covers, over the
+     * edges of the closed world as well: the part of a frame that falls past the right edge is
+     * painted on the left one, and the part past the bottom edge on the top one, so a bacterium
+     * ends up whole however close to an edge it lies. The outline of the frame is painted with all
+     * its intensity whatever energy is left, so the border of a bacterium never fades away; only
+     * the cells under it fade with the energy.
+     */
+    private void stamp(Organism organism) {
+        Sprite sprite = organism.getSprite();
+        int frame = sprite.frameOf(organism.getDirection());
+        int left = organism.left();
+        int top = organism.top();
+        byte[] color = organism.getColor();
+        double fade = organism.getEnergy() / (double) MAX_INTENSITY;
+        for (int row = 0; row < sprite.getHeight(); row++) {
+            int cellY = wrap(top + row, rows());
+            for (int column = 0; column < sprite.getWidth(); column++) {
+                int intensity = sprite.getIntensity(frame, column, row);
+                if (intensity == 0) {
+                    continue;
+                }
+                if (intensity != MAX_INTENSITY) {
+                    intensity = (int) (intensity * fade);
+                    if (intensity == 0) {
+                        continue;
+                    }
+                }
+                int cellX = wrap(left + column, columns());
+                writeBlock(cellX, cellY, fadeTowards(cellX, cellY, color, intensity));
+            }
+        }
     }
 
     /**
-     * Colour of one cell in BGRA. Without intensity it is the entry of the palette that
-     * {@link #index} gives; with one, the way from the background colour of the cell to that
-     * one that the intensity still covers. The array returned is the one reused by the next
-     * call when the colour is faded.
+     * Wraps a row or a column of the closed world: the one past the last is the first, and the one
+     * before the first is the last.
      */
-    byte[] color(int cellX, int cellY) {
-        byte[] color = WorldRenderer.Palette.MATRIX[cells[cellY][cellX]];
-        int intensity = intensities[cellY][cellX];
-        if (intensity == 0) {
-            return color;
+    private static int wrap(int cell, int size) {
+        int wrapped = cell % size;
+        return wrapped < 0 ? wrapped + size : wrapped;
+    }
+
+    /**
+     * Colour of one cell of the background: the colour of the empty grid plus the share of the
+     * distance to the colour of its plant that the life still covers, painted at
+     * {@link #PAINT_PERCENT}.
+     *
+     * @param cellY row of the cell in the grid
+     * @param cellX column of the cell in the grid
+     * @param empty colour of the empty grid, in BGRA
+     */
+    private byte[] plantColor(int cellY, int cellX, byte[] empty) {
+        int life = state[cellY][cellX] & 0xFF;
+        if (life == 0) {
+            return empty;               // no plant: the cell keeps the colour of the empty grid
         }
-        byte[] background = WorldRenderer.Palette.MATRIX[this.background[cellY][cellX]];
+        return mix(empty, 0, WorldRenderer.Palette.MATRIX[background[cellY][cellX]],
+                life * PAINT_PERCENT / 100);
+    }
+
+    /**
+     * Colour of one cell of an organism: the colour already painted for the cell plus the share
+     * of the distance to the colour of the organism that the intensity still covers.
+     *
+     * @param cellX     column of the cell in the grid
+     * @param cellY     row of the cell in the grid
+     * @param color     colour the organism paints, in BGRA
+     * @param intensity intensity left on the cell, between 0 and {@link #MAX_INTENSITY}
+     */
+    private byte[] fadeTowards(int cellX, int cellY, byte[] color, int intensity) {
+        int position = (cellY * width + cellX) * cellSize * WorldRenderer.BYTES_PER_PIXEL;
+        return mix(frameBuffer, position, color, intensity);
+    }
+
+    /**
+     * {@code start + (color - start) * intensity / MAX_INTENSITY}: how far the cell travels from
+     * the colour it has to the colour being painted over it. The array returned is reused by the
+     * next call, so neither the palette nor the picture is ever written to.
+     *
+     * @param start     bytes to mix from, in BGRA: the empty colour, or the pixel already painted
+     * @param offset    first byte of {@code start} to read
+     * @param color     colour being painted, in BGRA
+     * @param intensity part of the distance covered, between 0 and {@link #MAX_INTENSITY}
+     */
+    private byte[] mix(byte[] start, int offset, byte[] color, int intensity) {
         for (int channel = 0; channel < 3; channel++) {
-            colorBuffer[channel] = (byte) fadeTowards(background[channel], color[channel], intensity);
+            int from = start[offset + channel] & 0xFF;
+            int distance = (color[channel] & 0xFF) - from;
+            colorBuffer[channel] = (byte) (from + distance * intensity / MAX_INTENSITY);
         }
         colorBuffer[3] = (byte) 0xFF;    // the alpha is always opaque, nothing is transparent
         return colorBuffer;
     }
 
     /**
-     * One channel of a cell: the background value plus the share of the distance to the
-     * palette value that the intensity still covers, that is,
-     * {@code background + (color - background) * intensity / MAX_INTENSITY}.
-     *
-     * @param background channel of the background colour, signed as the palette holds it
-     * @param color      channel of the palette colour of the cell, also signed
-     * @param intensity  intensity left on the cell, between 0 and {@link #MAX_INTENSITY}
-     * @return the channel to paint, between 0 and 255
+     * Expands one cell into the framebuffer as a solid block of its colour, clipping the block
+     * at the edges of the picture. The alpha travels with the colour, so the picture remains
+     * opaque.
      */
-    private static int fadeTowards(byte background, byte color, int intensity) {
-        int backgroundValue = background & 0xFF;
-        int distance = (color & 0xFF) - backgroundValue;
-        return backgroundValue + distance * intensity / MAX_INTENSITY;
-    }
-
-    /** Adds a sprite and answers the identifier it takes to remove or change it later. */
-    int addSprite(Sprite sprite) {
-        int id = nextId++;
-        sprites.put(id, sprite);
-        return id;
-    }
-
-    /** Removes the sprite with that identifier, if it is there. */
-    void delSprite(int id) {
-        sprites.remove(id);
-    }
-
-    /** Writes a background index, ignoring positions outside the grid. */
-    void set(int cellX, int cellY, int value) {
-        if (cellY >= 0 && cellY < background.length
-                && cellX >= 0 && cellX < background[cellY].length) {
-            background[cellY][cellX] = value;
-        }
-    }
-
-    /** Refills the whole background with one index. */
-    void fill(int value) {
-        for (int row = 0; row < background.length; row++) {
-            Arrays.fill(background[row], value);
+    private void writeBlock(int cellX, int cellY, byte[] color) {
+        int startY = cellY * cellSize;
+        int cellHeight = Math.min(cellSize, height - startY);
+        int startX = cellX * cellSize;
+        int blockPixels = Math.min(cellSize, width - startX) * WorldRenderer.BYTES_PER_PIXEL;
+        for (int y = 0; y < cellHeight; y++) {
+            int position = ((startY + y) * width + startX) * WorldRenderer.BYTES_PER_PIXEL;
+            int end = position + blockPixels;
+            while (position < end) {
+                frameBuffer[position++] = color[0];
+                frameBuffer[position++] = color[1];
+                frameBuffer[position++] = color[2];
+                frameBuffer[position++] = color[3];
+            }
         }
     }
 }

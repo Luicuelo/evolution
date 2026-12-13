@@ -1,6 +1,7 @@
 /build/
 /bin/
 /out/
+/DISENO.txt
 /.idea/
 *.iml
 /.vscode

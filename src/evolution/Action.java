@@ -1,0 +1,31 @@
+package evolution;
+
+/** What one gene makes a bacterium do, and the energy it costs to run it. */
+enum Action {
+    /** Turn towards the target of the stimulus. */
+    TURN_TO(1),
+    /** Turn away from it. */
+    TURN_AWAY(1),
+    /** Run one cell forward. */
+    ADVANCE(2),
+    /** Turn right. */
+    TURN_RIGHT(1),
+    /** Turn left. */
+    TURN_LEFT(1),
+    /** Eat every plant around. */
+    EAT(15),
+    /** Split into a child. */
+    SPLIT(180);
+
+    /** Energy the action takes away from the bacterium that runs it. */
+    private final int cost;
+
+    Action(int cost) {
+        this.cost = cost;
+    }
+
+    /** Energy the action takes away from the bacterium that runs it. */
+    int getCost() {
+        return cost;
+    }
+}

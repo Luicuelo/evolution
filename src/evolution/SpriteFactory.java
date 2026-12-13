@@ -1,8 +1,8 @@
 package evolution;
 
 /**
- * Builds every sprite the world draws. Each method returns a sprite that already carries
- * its colour and its frames, so callers only choose the creature and paint it.
+ * Builds every sprite the world draws. Each method returns the frames of a creature, so one
+ * instance serves every organism that looks the same and the caller only has to stamp it.
  */
 final class SpriteFactory {
     /** Intensity written where an outline covers a cell with everything it has. */
@@ -18,16 +18,16 @@ final class SpriteFactory {
             // Rounded top.
             " ### ",
             // Straight body.
-            "#...#",
-            "#...#",
-            "#...#",
-            "#...#",
-            "#...#",
-            "#...#",
-            "#...#",
-            "#...#",
-            "#...#",
-            "#...#",
+            "#***#",
+            "#***#",
+            "#***#",
+            "#***#",
+            "#***#",
+            "#***#",
+            "#***#",
+            "#***#",
+            "#***#",
+            "#***#",
             // Rounded bottom.
             " ### "
     };
@@ -39,23 +39,24 @@ final class SpriteFactory {
     private static final String[] BACTERIA_DIAGONAL = {
             "            ",
             "       ###  ",
-            "      #...# ",
-            "     #....# ",
-            "    #.....# ",
-            "   #.....#  ",
-            "  #.....#   ",
-            " #.....#    ",
-            " #....#     ",
-            " #...#      ",
+            "      #***# ",
+            "     #****# ",
+            "    #*****# ",
+            "   #*****#  ",
+            "  #*****#   ",
+            " #*****#    ",
+            " #****#     ",
+            " #***#      ",
             "  ###       ",
             "            "
     };
 
     /**
-     * A bacterium of the colour given: upright, leaning right, lying flat and leaning left,
-     * each one assigned to the directions it faces.
+     * A bacterium: upright, leaning right, lying flat and leaning left, in that order, each one
+     * assigned to the directions it paints. The picture is the same for every bacterium, so it
+     * is built once.
      */
-    Sprite getBacteria(int color) {
+    Sprite getBacteria() {
         int[][] outline = mask(BACTERIA);
         int[][] diagonal = mask(BACTERIA_DIAGONAL);
         int[][][] frames = {
@@ -64,15 +65,15 @@ final class SpriteFactory {
                 rotate(outline, 90),
                 rotate(diagonal, 90)
         };
-        Sprite bacterium = new Sprite(frames, color);
-        bacterium.setFrameForDirection(Sprite.Direction.N, 0);
-        bacterium.setFrameForDirection(Sprite.Direction.S, 0);
-        bacterium.setFrameForDirection(Sprite.Direction.NE, 1);
-        bacterium.setFrameForDirection(Sprite.Direction.SW, 1);
-        bacterium.setFrameForDirection(Sprite.Direction.E, 2);
-        bacterium.setFrameForDirection(Sprite.Direction.W, 2);
-        bacterium.setFrameForDirection(Sprite.Direction.SE, 3);
-        bacterium.setFrameForDirection(Sprite.Direction.NW, 3);
+        Sprite bacterium = new Sprite(frames);
+        bacterium.setFrameForDirection(Organism.Direction.N, 0);
+        bacterium.setFrameForDirection(Organism.Direction.S, 0);
+        bacterium.setFrameForDirection(Organism.Direction.NE, 1);
+        bacterium.setFrameForDirection(Organism.Direction.SW, 1);
+        bacterium.setFrameForDirection(Organism.Direction.E, 2);
+        bacterium.setFrameForDirection(Organism.Direction.W, 2);
+        bacterium.setFrameForDirection(Organism.Direction.SE, 3);
+        bacterium.setFrameForDirection(Organism.Direction.NW, 3);
         return bacterium;
     }
 

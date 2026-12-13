@@ -9,7 +9,6 @@ import javafx.scene.Scene;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
-import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.stage.Stage;
@@ -18,7 +17,7 @@ import javafx.stage.Stage;
 public class Evolution extends Application {
     private static final int DEFAULT_WIDTH = 800;
     private static final int DEFAULT_HEIGHT = 800;
-    private static final int DEFAULT_CELL_SIZE = 1;
+    private static final int DEFAULT_CELL_SIZE = 2;
     private static final long MAX_FRAME_BYTES = 128L * 1024 * 1024;
     /** Simulation ticks that must elapse before the screen is painted again. */
     private static final int TICKS_PER_PAINT = 1;
@@ -30,7 +29,6 @@ public class Evolution extends Application {
     private Button startButton;
     private Button pauseButton;
     private Button iterationButton;
-    private Button resetButton;
     private Label iterationLabel;
     private long iterations;
     private boolean running;
@@ -53,20 +51,16 @@ public class Evolution extends Application {
 
         Canvas canvas = new Canvas(width, height);
         renderer = new WorldRenderer(canvas.getGraphicsContext2D(), width, height, cellSize);
-        canvas.setOnMousePressed(event -> paintCellUnderMouse(event));
-        canvas.setOnMouseDragged(event -> paintCellUnderMouse(event));
 
         startButton = new Button("Start");
         pauseButton = new Button("Pause");
         iterationButton = new Button("Iteration");
-        resetButton = new Button("Reset");
         iterationLabel = new Label();
         startButton.setOnAction(event -> startAnimation());
         pauseButton.setOnAction(event -> pauseAnimation());
         iterationButton.setOnAction(event -> advance(iterations));
-        resetButton.setOnAction(event -> resetCells());
 
-        HBox toolbar = new HBox(6, startButton, pauseButton, iterationButton, resetButton, iterationLabel);
+        HBox toolbar = new HBox(6, startButton, pauseButton, iterationButton, iterationLabel);
         toolbar.setPadding(new Insets(4, 8, 4, 8));
         BorderPane root = new BorderPane();
         root.setCenter(canvas);
@@ -141,17 +135,6 @@ public class Evolution extends Application {
         iterations++;
         renderer.paint();
         iterationLabel.setText("Iteration: " + iterations);
-    }
-
-    /** Marks with a random palette value the cell the pointer rests on, if it is inside. */
-    private void paintCellUnderMouse(MouseEvent event) {
-        renderer.drawRandomCell(event.getX(), event.getY());
-    }
-
-    /** Empties the grid back to the background colour and shows it right away. */
-    private void resetCells() {
-        renderer.clearCells();
-        renderer.paint();
     }
 
     private void updateControls() {
