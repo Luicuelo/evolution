@@ -25,13 +25,15 @@ import java.util.Random;
 final class CellGrid {
     /** Highest intensity a cell is painted with: full life of a plant, full fade of an organism. */
     static final int MAX_INTENSITY = 255;
+    /** Bytes per pixel of the framebuffer: one BGRA entry, as the canvas wants them. */
+    static final int BYTES_PER_PIXEL = 4;
     /**
      * The three plants of the background, as palette indices: the dull version of each colour, so
      * that no plant ever looks like the bright mix of lime, yellow and blue the bacteria paint.
      */
-    static final int GREEN = WorldRenderer.Palette.DARKGREEN.getIndex();
-    static final int YELLOW = WorldRenderer.Palette.DARKGOLDENROD.getIndex();
-    static final int BLUE = WorldRenderer.Palette.DARKBLUE.getIndex();
+    static final int GREEN = Palette.DARKGREEN.getIndex();
+    static final int YELLOW = Palette.DARKGOLDENROD.getIndex();
+    static final int BLUE = Palette.DARKBLUE.getIndex();
     /** The three plants, in the order a new island picks one of them. */
     private static final int[] PLANTS = {GREEN, YELLOW, BLUE};
     /** Life a plant cell loses every generation before the neighbours take their share. */
@@ -39,9 +41,15 @@ final class CellGrid {
     /** Extra life lost for each plant around a cell: the plants of a patch eat from the same patch. */
     private static final int LIFE_PER_NEIGHBOUR = 3;
     /**
-     * Birth chance of one cell of the growth front, in percent, for a cell beside a plant with all
-     * its life: the chance falls with the life of the plant that reproduces, so an old plant
-     * barely gives birth.
+     * Life the meat loses every generation, well under the life a plant loses: a corpse stays on the
+     * ground long after the plant that fed it is gone, so the world fills with meat as the plants
+     * run out.
+     */
+    private static final int MEAT_DECAY = 1;
+    /**
+     * Birth chance of one cell of the growth front, in percent, scaled by the life of the plant
+     * that reproduces: the chance falls as the plant ages and loses life, so an old plant barely
+     * gives birth. The fullest chance goes to a plant just under {@link #MATURE_LIFE}.
      */
     private static final int BIRTH_PERCENT = 75;
     /**
@@ -49,6 +57,11 @@ final class CellGrid {
      * does not spread yet.
      */
     private static final int MATURE_LIFE = 200;
+    /**
+     * Life under which a plant is too old to reproduce: as in the real world, neither the very
+     * young nor the very old give birth, only the adults between the two bounds.
+     */
+    private static final int OLD_LIFE = 50;
     /** A new island is dropped every this many generations. */
     private static final int GENERATIONS_PER_ISLAND = 7;
     /** Cells a new island starts with, dropped inside a square of three by three. */
@@ -58,6 +71,14 @@ final class CellGrid {
      * it, so that it stays behind the bacteria instead of competing with them.
      */
     private static final int PAINT_PERCENT = 50;
+    /**
+     * Energy under which the cells painted at full intensity fade too. Over it a bacterium shows
+     * its outline and its rounded ends with everything they have, whatever energy is left, so it
+     * stands out of the background; under it even those cells fade, from all their intensity at
+     * {@link #SOLID_FADE} down to nothing at no energy at all, so a bacterium dims out instead of
+     * vanishing in one tick.
+     */
+    private static final int SOLID_FADE = 50;
 
     private final int width;
     private final int height;
@@ -70,6 +91,20 @@ final class CellGrid {
     private final byte[][] state;
     /** Life the plants have one generation later, copied over {@link #state} at the end. */
     private final byte[][] nextState;
+    /**
+     * Life of the meat of each cell, from 0 (no meat) to {@link #MAX_INTENSITY}. Meat never grows:
+     * it is only what a bacterium that died left behind, and it fades away generation after
+     * generation.
+     */
+    private final byte[][] meat;
+    /**
+     * Cells holding each plant, by the palette index of the plant. Kept up to date on every change
+     * of {@link #state} —sown, born, eaten, faded— so that counting the plants never walks the
+     * grid.
+     */
+    private final int[] plantCells = new int[256];
+    /** Cells holding meat, kept up to date on every change of {@link #meat} the same way. */
+    private int meatCellCount;
     /** Generations grown so far: says every generation whether a new island is dropped. */
     private int generations;
     /** Organisms in the order they were added: the first one added is painted on top. */
@@ -81,7 +116,7 @@ final class CellGrid {
      */
     private final List<Organism>[][] organismsOfCell;
     /** Colour of the cell being written, kept to paint cells without allocating. */
-    private final byte[] colorBuffer = new byte[WorldRenderer.BYTES_PER_PIXEL];
+    private final byte[] colorBuffer = new byte[BYTES_PER_PIXEL];
 
     /**
      * @param width    width of the picture in pixels
@@ -92,7 +127,7 @@ final class CellGrid {
     // The matrix of lists has to be built raw and cast: a type argument is not a class.
     CellGrid(int width, int height, int cellSize) {
         if (width <= 0 || height <= 0 || cellSize <= 0
-                || (long) width * height > Integer.MAX_VALUE / WorldRenderer.BYTES_PER_PIXEL) {
+                || (long) width * height > Integer.MAX_VALUE / BYTES_PER_PIXEL) {
             throw new IllegalArgumentException("The picture needs a positive size and cell size");
         }
         this.width = width;
@@ -104,8 +139,9 @@ final class CellGrid {
         background = new byte[rows][columns];
         state = new byte[rows][columns];
         nextState = new byte[rows][columns];
+        meat = new byte[rows][columns];
         organismsOfCell = (List<Organism>[][]) new List[rows][columns];
-        frameBuffer = new byte[width * height * WorldRenderer.BYTES_PER_PIXEL];
+        frameBuffer = new byte[width * height * BYTES_PER_PIXEL];
     }
 
     int rows() {
@@ -170,9 +206,58 @@ final class CellGrid {
     /** Takes the plant of one cell away, as a bacterium eating it does, and answers the life it had. */
     int eat(int cellX, int cellY) {
         int life = state[cellY][cellX] & 0xFF;
+        if (life != 0) {
+            plantCells[background[cellY][cellX] & 0xFF]--;
+        }
         state[cellY][cellX] = 0;
         background[cellY][cellX] = 0;
         return life;
+    }
+
+    /** Life of the meat of one cell, or 0 when there is none. */
+    int meatAt(int cellX, int cellY) {
+        return meat[cellY][cellX] & 0xFF;
+    }
+
+    /** Takes the meat of one cell away, as a bacterium eating it does, and answers the life it had. */
+    int eatMeat(int cellX, int cellY) {
+        int life = meat[cellY][cellX] & 0xFF;
+        if (life != 0) {
+            meatCellCount--;
+        }
+        meat[cellY][cellX] = 0;
+        return life;
+    }
+
+    /** Cells of the grid that hold one plant, by the palette index of the plant. */
+    int plants(int species) {
+        return plantCells[species];
+    }
+
+    /** Cells of the grid that hold meat. */
+    int meatCells() {
+        return meatCellCount;
+    }
+
+    /**
+     * Leaves the meat of a bacterium that died on a square of {@code side} by {@code side} cells,
+     * the anchor on its first one, each one with the given life and over the edges of the closed
+     * world as well. A corpse with no life at all leaves nothing behind.
+     */
+    void dropMeat(int cellX, int cellY, int side, int life) {
+        if (life <= 0) {
+            return;
+        }
+        for (int row = 0; row < side; row++) {
+            for (int column = 0; column < side; column++) {
+                int y = wrap(cellY + row, rows());
+                int x = wrap(cellX + column, columns());
+                if (meat[y][x] == 0) {
+                    meatCellCount++;
+                }
+                meat[y][x] = (byte) life;
+            }
+        }
     }
 
     /**
@@ -181,11 +266,12 @@ final class CellGrid {
      * whole grid has been worked out: what is written in one cell never counts for the next one.
      *
      * <p>An empty cell with one or two plants around it gives birth with {@link #BIRTH_PERCENT}
-     * scaled by the life of the plant that reproduces, so old plants barely spread, and a cell
+     * scaled by the life of the plant that reproduces, so the chance falls with age, and a cell
      * with three or more around it never does, which is what keeps an island from filling up:
      * only its ragged front grows. A living cell loses {@link #LIFE_PER_GENERATION} plus
      * {@link #LIFE_PER_NEIGHBOUR} for each plant around it, because the neighbours eat from the
-     * same patch, and it is empty again at zero.
+     * same patch, and it is empty again at zero. Meat loses {@link #MEAT_DECAY} as well, so a corpse
+     * outlives the plants around it but does not stay on the ground for ever.
      */
     void grow(Random random) {
         if (generations % GENERATIONS_PER_ISLAND == 0) {
@@ -204,6 +290,9 @@ final class CellGrid {
                 if (life != 0) {
                     int left = life - LIFE_PER_GENERATION - neighbours * LIFE_PER_NEIGHBOUR;
                     nextState[cellY][cellX] = (byte) Math.max(left, 0);
+                    if (left <= 0) {
+                        plantCells[background[cellY][cellX] & 0xFF]--;
+                    }
                 } else if (neighbours >= 1 && neighbours <= 2) {
                     // The plant that reproduces is the most alive one around: old plants lose the race.
                     int parent = parentAround(cellY, cellX);
@@ -211,6 +300,7 @@ final class CellGrid {
                     if (random.nextInt(100) < chance) {
                         nextState[cellY][cellX] = (byte) MAX_INTENSITY;
                         background[cellY][cellX] = (byte) parent;   // low byte: the species
+                        plantCells[parent & 0xFF]++;
                     } else {
                         nextState[cellY][cellX] = 0;
                     }
@@ -223,11 +313,19 @@ final class CellGrid {
             byte[] lifeRow = state[cellY];
             byte[] nextRow = nextState[cellY];
             byte[] plantRow = background[cellY];
+            byte[] meatRow = meat[cellY];
             for (int cellX = 0; cellX < columns(); cellX++) {
                 if (nextRow[cellX] == 0) {
                     plantRow[cellX] = 0;    // no life left: the plant leaves the cell as well
                 }
                 lifeRow[cellX] = nextRow[cellX];
+                if (meatRow[cellX] != 0) {
+                    int left = Math.max((meatRow[cellX] & 0xFF) - MEAT_DECAY, 0);
+                    meatRow[cellX] = (byte) left;
+                    if (left == 0) {
+                        meatCellCount--;
+                    }
+                }
             }
         }
     }
@@ -248,10 +346,10 @@ final class CellGrid {
     }
 
     /**
-     * Plant that reproduces into an empty cell: the mature plant around it with the most life,
-     * packed as {@code life << 8 | species}. Children and old plants lose to a mature one, so a
-     * cell beside a fresh ring of newborns barely gives birth. A cell that gives birth has at
-     * least one plant around it, so the search always finds an answer.
+     * Plant that reproduces into an empty cell: the adult plant around it with the most life,
+     * packed as {@code life << 8 | species}. Children and old plants pack as zero and lose to an
+     * adult, so a cell beside a fresh ring of newborns does not give birth. Answers zero as well
+     * when every plant around is a child or too old, and then the cell does not give birth either.
      */
     private int parentAround(int cellY, int cellX) {
         int above = cellY == 0 ? rows() - 1 : cellY - 1;
@@ -273,12 +371,13 @@ final class CellGrid {
 
     /**
      * One neighbour packed as {@code life << 8 | species}, so that the biggest packed value is the
-     * neighbour with the most life. A neighbour that is not mature yet packs as zero, which is
-     * what an empty neighbour packs as well.
+     * neighbour with the most life. A child, a plant too old and an empty cell all pack as zero:
+     * only an adult between {@link #OLD_LIFE} and {@link #MATURE_LIFE} reproduces.
      */
     private static int alive(byte[] life, byte[] plants, int cellX) {
         int neighbour = life[cellX] & 0xFF;
-        return neighbour < MATURE_LIFE ? neighbour << 8 | (plants[cellX] & 0xFF) : 0;
+        return neighbour >= OLD_LIFE && neighbour < MATURE_LIFE
+                ? neighbour << 8 | (plants[cellX] & 0xFF) : 0;
     }
 
     /** Drops a new island: a few cells of one plant, inside a square of three by three. */
@@ -299,6 +398,7 @@ final class CellGrid {
         if (state[cellY][cellX] == 0) {
             background[cellY][cellX] = (byte) species;
             state[cellY][cellX] = (byte) MAX_INTENSITY;
+            plantCells[species]++;
         }
     }
 
@@ -315,23 +415,24 @@ final class CellGrid {
     }
 
     /**
-     * Writes the colour of every cell of the background, one picture row at a time: the cells of
-     * a row lie next to each other in the framebuffer, so the pointer only moves forward. An
-     * empty cell takes the colour of the empty grid; a cell with a plant takes that colour mixed
-     * towards the colour of the plant by the life the plant still has.
+     * Writes the colour of every cell of the background, one cell at a time: the colour of the
+     * cell is worked out once and written into every pixel row of its block. An empty cell takes
+     * the colour of the empty grid; a cell with a plant takes that colour mixed towards the
+     * colour of the plant by the life the plant still has.
      */
     private void paintBackground() {
-        byte[] empty = WorldRenderer.Palette.MATRIX[WorldRenderer.Palette.BACKGROUND.getIndex()];
+        byte[] empty = Palette.MATRIX[Palette.BACKGROUND.getIndex()];
         for (int cellY = 0; cellY < rows(); cellY++) {
             int startY = cellY * cellSize;
             int cellHeight = Math.min(cellSize, height - startY);
-            for (int y = 0; y < cellHeight; y++) {
-                int position = (startY + y) * width * WorldRenderer.BYTES_PER_PIXEL;
-                for (int cellX = 0; cellX < columns(); cellX++) {
-                    byte[] color = plantColor(cellY, cellX, empty);
-                    // The last column of cells is short when the width is not a multiple.
-                    int blockPixels = Math.min(cellSize, width - cellX * cellSize)
-                            * WorldRenderer.BYTES_PER_PIXEL;
+            for (int cellX = 0; cellX < columns(); cellX++) {
+                byte[] color = groundColor(cellY, cellX, empty);
+                // The last column of cells is short when the width is not a multiple.
+                int blockPixels = Math.min(cellSize, width - cellX * cellSize)
+                        * BYTES_PER_PIXEL;
+                int startX = cellX * cellSize;
+                for (int y = 0; y < cellHeight; y++) {
+                    int position = ((startY + y) * width + startX) * BYTES_PER_PIXEL;
                     int end = position + blockPixels;
                     while (position < end) {
                         frameBuffer[position++] = color[0];
@@ -348,9 +449,10 @@ final class CellGrid {
      * Writes the colour and the intensity of one organism over the cells its square covers, over the
      * edges of the closed world as well: the part of a frame that falls past the right edge is
      * painted on the left one, and the part past the bottom edge on the top one, so a bacterium
-     * ends up whole however close to an edge it lies. The outline of the frame is painted with all
-     * its intensity whatever energy is left, so the border of a bacterium never fades away; only
-     * the cells under it fade with the energy.
+     * ends up whole however close to an edge it lies. The cells under the outline fade with the
+     * energy; the outline itself keeps all its intensity while there is
+     * {@link #SOLID_FADE} energy or more, and fades as well under that, down to nothing at none, so
+     * a bacterium that starves dims out instead of vanishing in one tick.
      */
     private void stamp(Organism organism) {
         Sprite sprite = organism.getSprite();
@@ -358,7 +460,9 @@ final class CellGrid {
         int left = organism.left();
         int top = organism.top();
         byte[] color = organism.getColor();
-        double fade = organism.getEnergy() / (double) MAX_INTENSITY;
+        int energy = organism.getEnergy();
+        double fade = energy / (double) MAX_INTENSITY;
+        double solid = Math.min(1, energy / (double) SOLID_FADE);
         for (int row = 0; row < sprite.getHeight(); row++) {
             int cellY = wrap(top + row, rows());
             for (int column = 0; column < sprite.getWidth(); column++) {
@@ -366,11 +470,9 @@ final class CellGrid {
                 if (intensity == 0) {
                     continue;
                 }
-                if (intensity != MAX_INTENSITY) {
-                    intensity = (int) (intensity * fade);
-                    if (intensity == 0) {
-                        continue;
-                    }
+                intensity = (int) (intensity * (intensity == MAX_INTENSITY ? solid : fade));
+                if (intensity == 0) {
+                    continue;
                 }
                 int cellX = wrap(left + column, columns());
                 writeBlock(cellX, cellY, fadeTowards(cellX, cellY, color, intensity));
@@ -389,19 +491,24 @@ final class CellGrid {
 
     /**
      * Colour of one cell of the background: the colour of the empty grid plus the share of the
-     * distance to the colour of its plant that the life still covers, painted at
-     * {@link #PAINT_PERCENT}.
+     * distance to the colour of its meat, or of its plant when there is no meat, that the life
+     * still covers, painted at {@link #PAINT_PERCENT}.
      *
      * @param cellY row of the cell in the grid
      * @param cellX column of the cell in the grid
      * @param empty colour of the empty grid, in BGRA
      */
-    private byte[] plantColor(int cellY, int cellX, byte[] empty) {
+    private byte[] groundColor(int cellY, int cellX, byte[] empty) {
+        int meatLife = meat[cellY][cellX] & 0xFF;
+        if (meatLife != 0) {
+            return mix(empty, 0, Palette.MATRIX[Palette.PINK.getIndex()],
+                    meatLife * PAINT_PERCENT / 100);
+        }
         int life = state[cellY][cellX] & 0xFF;
         if (life == 0) {
-            return empty;               // no plant: the cell keeps the colour of the empty grid
+            return empty;               // nothing on the cell: it keeps the colour of the empty grid
         }
-        return mix(empty, 0, WorldRenderer.Palette.MATRIX[background[cellY][cellX]],
+        return mix(empty, 0, Palette.MATRIX[background[cellY][cellX]],
                 life * PAINT_PERCENT / 100);
     }
 
@@ -415,7 +522,7 @@ final class CellGrid {
      * @param intensity intensity left on the cell, between 0 and {@link #MAX_INTENSITY}
      */
     private byte[] fadeTowards(int cellX, int cellY, byte[] color, int intensity) {
-        int position = (cellY * width + cellX) * cellSize * WorldRenderer.BYTES_PER_PIXEL;
+        int position = (cellY * width + cellX) * cellSize * BYTES_PER_PIXEL;
         return mix(frameBuffer, position, color, intensity);
     }
 
@@ -448,9 +555,9 @@ final class CellGrid {
         int startY = cellY * cellSize;
         int cellHeight = Math.min(cellSize, height - startY);
         int startX = cellX * cellSize;
-        int blockPixels = Math.min(cellSize, width - startX) * WorldRenderer.BYTES_PER_PIXEL;
+        int blockPixels = Math.min(cellSize, width - startX) * BYTES_PER_PIXEL;
         for (int y = 0; y < cellHeight; y++) {
-            int position = ((startY + y) * width + startX) * WorldRenderer.BYTES_PER_PIXEL;
+            int position = ((startY + y) * width + startX) * BYTES_PER_PIXEL;
             int end = position + blockPixels;
             while (position < end) {
                 frameBuffer[position++] = color[0];

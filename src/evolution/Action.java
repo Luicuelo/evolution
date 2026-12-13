@@ -14,6 +14,8 @@ enum Action {
     TURN_LEFT(1),
     /** Eat every plant around. */
     EAT(15),
+    /** Attack every bacterium around: the share of carnivore is the chance of hurting each one. */
+    ATTACK(15),
     /** Split into a child. */
     SPLIT(180);
 

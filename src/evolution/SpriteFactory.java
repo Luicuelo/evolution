@@ -101,26 +101,14 @@ final class SpriteFactory {
      * character, a space above all, leaves the cell alone.
      */
     private static int intensityOf(char mark) {
-        int percent;
-        switch (mark) {
-            case '#':
-                percent = 100;
-                break;
-            case '*':
-                percent = 75;
-                break;
-            case 'X':
-                percent = 50;
-                break;
-            case 'x':
-                percent = 25;
-                break;
-            case '.':
-                percent = 15;
-                break;
-            default:
-                return EMPTY;
-        }
+        int percent = switch (mark) {
+            case '#' -> 100;
+            case '*' -> 75;
+            case 'X' -> 50;
+            case 'x' -> 25;
+            case '.' -> 15;
+            default -> 0;             // any other character leaves the cell alone (EMPTY)
+        };
         return (int) Math.round(SOLID * percent / 100.0);
     }
 

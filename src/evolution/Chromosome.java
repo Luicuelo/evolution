@@ -5,7 +5,10 @@ import java.util.Random;
 
 /**
  * One chromosome: the stimulus it watches and the run of actions it queues when that stimulus
- * holds at the start of a turn.
+ * holds at the start of a turn. Its genes are drawn from the alphabet of a chromosome of its
+ * stimulus, the actions that make sense for what it watches — a chromosome for a plant cannot
+ * split and one for another bacterium cannot eat — and never from the symbols of a chain of plants
+ * or of carnivore genes.
  */
 final class Chromosome {
     /** Shortest run of actions a chromosome is born with. */
@@ -25,9 +28,9 @@ final class Chromosome {
         this.genes = genes;
     }
 
-    /** One chromosome of a genome born at random: a random run of random actions. */
+    /** One chromosome of a genome born at random: a random run of random actions of its stimulus. */
     static Chromosome random(Stimulus stimulus, Random random) {
-        Action[] all = Action.values();
+        Action[] all = Alphabet.actions(stimulus);
         Action[] genes = new Action[MIN_GENES + random.nextInt(MAX_GENES - MIN_GENES + 1)];
         for (int i = 0; i < genes.length; i++) {
             genes[i] = all[random.nextInt(all.length)];
@@ -43,7 +46,7 @@ final class Chromosome {
      * what keeps the runs from growing without end. A chromosome a parent does not have counts as
      * an empty run, so all its genes go through the same dice. Once the run is built, every gene has
      * {@link #MUTATION_PERCENT} in a hundred of becoming another action at random, whatever it was
-     * before.
+     * before, drawn from the alphabet of the actions of the stimulus it watches.
      */
     static Chromosome mix(Chromosome one, Chromosome other, Random random) {
         if (one == null && other == null) {
@@ -81,7 +84,7 @@ final class Chromosome {
         if (genes == 0) {
             return null;
         }
-        Action[] all = Action.values();
+        Action[] all = Alphabet.actions(stimulus);
         for (int i = 0; i < genes; i++) {
             if (random.nextInt(100) < MUTATION_PERCENT) {
                 mix[i] = all[random.nextInt(all.length)];

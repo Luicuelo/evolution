@@ -12,62 +12,37 @@ final class Organism {
 
     /** The eight ways an organism can face, listed clockwise from north. */
     enum Direction {
-        N, NE, E, SE, S, SW, W, NW;
+        N(0, -1), NE(1, -1), E(1, 0), SE(1, 1), S(0, 1), SW(-1, 1), W(-1, 0), NW(-1, -1);
+
+        /** The eight directions once, so that a turn never copies the array. */
+        private static final Direction[] ALL = values();
+
+        /** Cells one step along this direction moves, the horizontal one first. */
+        private final int dx;
+        private final int dy;
+
+        Direction(int dx, int dy) {
+            this.dx = dx;
+            this.dy = dy;
+        }
 
         /** The direction that points the other way. */
         Direction opposite() {
-            Direction[] all = values();
-            return all[(ordinal() + all.length / 2) % all.length];
+            return ALL[(ordinal() + ALL.length / 2) % ALL.length];
         }
 
         /** The direction one turn clockwise from this one. */
         Direction rotate() {
-            Direction[] all = values();
-            return all[(ordinal() + 1) % all.length];
+            return ALL[(ordinal() + 1) % ALL.length];
         }
 
         /** The direction one turn anticlockwise from this one. */
         Direction antiRotate() {
-            Direction[] all = values();
-            return all[(ordinal() + all.length - 1) % all.length];
+            return ALL[(ordinal() + ALL.length - 1) % ALL.length];
         }
 
         /** Cells one step along this direction moves, the horizontal one first. */
         int[] move() {
-            int dx = 0;
-            int dy = 0;
-            switch (this) {
-                case N:
-                    dy = -1;
-                    break;
-                case NE:
-                    dx = 1;
-                    dy = -1;
-                    break;
-                case E:
-                    dx = 1;
-                    break;
-                case SE:
-                    dx = 1;
-                    dy = 1;
-                    break;
-                case S:
-                    dy = 1;
-                    break;
-                case SW:
-                    dx = -1;
-                    dy = 1;
-                    break;
-                case W:
-                    dx = -1;
-                    break;
-                case NW:
-                    dx = -1;
-                    dy = -1;
-                    break;
-                default:
-                    break;
-            }
             return new int[] {dx, dy};
         }
     }
@@ -117,6 +92,11 @@ final class Organism {
     private final List<Step> steps = new ArrayList<>();
     /** First action of the turn that has not run yet. */
     private int next;
+    /**
+     * Actions of the queue that run in every tick. A genome that queues more actions than a tick
+     * has room for runs several per tick, so the whole queue is run before the turn ends.
+     */
+    private int actionsPerTick = 1;
 
     Organism(Sprite sprite, Genome genome) {
         this.sprite = sprite;
@@ -124,17 +104,19 @@ final class Organism {
         this.color = color(genome);
     }
 
-    /** Colour of the bacterium: the three plants mixed in the share its genome can use each one. */
+    /**
+     * Colour of the bacterium, channel by channel from the plants it can use: the yellow plant
+     * paints the red channel and the green one as well, because that is what yellow is made of,
+     * the green plant paints green and the blue plant blue. The meat shares the red channel of the
+     * yellow plant, so a bacterium that lives on meat comes out red and one fit for nothing dark.
+     */
     private static byte[] color(Genome genome) {
-        byte[] yellow = WorldRenderer.Palette.MATRIX[WorldRenderer.Palette.YELLOW.getIndex()];
-        byte[] green = WorldRenderer.Palette.MATRIX[WorldRenderer.Palette.LIME.getIndex()];
-        byte[] blue = WorldRenderer.Palette.MATRIX[WorldRenderer.Palette.BLUE.getIndex()];
-        byte[] color = new byte[WorldRenderer.BYTES_PER_PIXEL];
-        for (int channel = 0; channel < 3; channel++) {
-            color[channel] = (byte) Math.round((yellow[channel] & 0xFF) * genome.getYellow()
-                    + (green[channel] & 0xFF) * genome.getGreen()
-                    + (blue[channel] & 0xFF) * genome.getBlue());
-        }
+        byte[] color = new byte[CellGrid.BYTES_PER_PIXEL];
+        float yellow = genome.affinity(CellGrid.YELLOW);
+        color[0] = (byte) Math.round(CellGrid.MAX_INTENSITY * genome.affinity(CellGrid.BLUE));
+        color[1] = (byte) Math.round(CellGrid.MAX_INTENSITY
+                * (yellow + genome.affinity(CellGrid.GREEN)));
+        color[2] = (byte) Math.round(CellGrid.MAX_INTENSITY * (yellow + genome.getCarnivore()));
         color[3] = (byte) 0xFF;
         return color;
     }
@@ -200,6 +182,22 @@ final class Organism {
     void startTurn() {
         steps.clear();
         next = 0;
+        actionsPerTick = 1;
+    }
+
+    /**
+     * Shares the queue of the turn among its ticks: as many actions per tick as needed for the
+     * whole queue to run before the turn ends.
+     *
+     * @param ticks ticks one turn has
+     */
+    void shareTurn(int ticks) {
+        actionsPerTick = Math.max(1, (steps.size() + ticks - 1) / ticks);
+    }
+
+    /** Actions of the queue that run in every tick of the turn. */
+    int getActionsPerTick() {
+        return actionsPerTick;
     }
 
     /** Queues every action of one chromosome whose stimulus holds. */
