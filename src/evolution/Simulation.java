@@ -67,7 +67,7 @@ final class Simulation {
      * are no longer hurt by an attack, at the price of leaving the small corpse of one cell
      * instead of the four of a herbivore.
      */
-    private static final float CARNIVORE_SHARE = 0.35f;
+    static final float CARNIVORE_SHARE = 0.35f;
     /**
      * Chance, in percent, that a bacterium with no partner splits on its own: fission is rare, so
      * a lonely lineage grows slowly instead of exploding. It was one and it is two since

@@ -22,11 +22,14 @@ hundred bacteria start, each with a random genome, each placed on a plant.
 ## The bacterium
 
 The picture is five cells wide and twelve tall, in four frames for the eight directions,
-and its intensity is the energy it has left. The colour says what the genome can use:
-the yellow plant paints the red channel and the green one, because that is what yellow
-is made of, the green plant paints green and the blue plant blue, and the share of
-carnivore paints red as well, so a herbivore comes out as a mix of the three plants and
-a carnivore comes out red.
+and its intensity is the energy it has left. A herbivore's colour says what the genome
+can use: the yellow plant paints the red channel and the green one, because that is
+what yellow is made of, the green plant paints green and the blue plant blue, and the
+share of carnivore frames it red as well, so a herbivore comes out as a mix of the three
+plants. A carnivore is painted by what it carries: saddle brown, a reddish brown, with no
+gene of attack — a carrion eater —, redder with every gene of attack until three or more
+make it pure red — a hunter —, and every channel dimmed by its share of carnivore, so a
+carnivore at the threshold comes out dimmer than a full one.
 
 A turn lasts ten ticks. At the start of the turn every chromosome whose stimulus is
 found queues its run of actions, every bacterium pays two energy just for living, and

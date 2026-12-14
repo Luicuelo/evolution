@@ -10,6 +10,9 @@ import java.util.List;
  */
 final class Organism {
 
+    /** Attack genes a carnivore needs to come out pure red: each gene of attack makes it redder. */
+    private static final int ATTACK_GENES_TO_RED = 3;
+
     /** The eight ways an organism can face, listed clockwise from north. */
     enum Direction {
         N(0, -1), NE(1, -1), E(1, 0), SE(1, 1), S(0, 1), SW(-1, 1), W(-1, 0), NW(-1, -1);
@@ -124,12 +127,40 @@ final class Organism {
     }
 
     /**
-     * Colour of the bacterium, channel by channel from the plants it can use: the yellow plant
-     * paints the red channel and the green one as well, because that is what yellow is made of,
-     * the green plant paints green and the blue plant blue. The meat shares the red channel of the
-     * yellow plant, so a bacterium that lives on meat comes out red and one fit for nothing dark.
+     * Colour of the bacterium. A carnivore is painted by what it carries: saddle brown, a reddish
+     * brown, with no gene of attack, redder with every gene of attack until three or more make it
+     * pure red, and every channel dimmed by its share of carnivore, so one at the threshold is
+     * painted dimmer than a full one. A herbivore is painted channel by channel from the plants
+     * it can use: the yellow plant paints the red channel and the green one as well, because that
+     * is what yellow is made of, the green plant paints green and the blue plant blue, and the
+     * share of carnivore it has left paints red.
      */
     private static byte[] color(Genome genome) {
+        if (genome.getCarnivore() >= Simulation.CARNIVORE_SHARE) {
+            int attacks = 0;
+            for (Chromosome chromosome : genome.chromosomes()) {
+                if (!allowed(chromosome.getStimulus(), Action.ATTACK)) {
+                    continue;               // that chromosome cannot carry an attack gene
+                }
+                for (int gene = 0; gene < chromosome.size(); gene++) {
+                    if (chromosome.get(gene) == Action.ATTACK) {
+                        attacks++;
+                    }
+                }
+            }
+            float redness = Math.min(1f, attacks / (float) ATTACK_GENES_TO_RED);
+            float brightness = genome.getCarnivore();
+            byte[] brown = Palette.SADDLEBROWN.getBytes();
+            byte[] pure = Palette.RED.getBytes();
+            byte[] color = new byte[CellGrid.BYTES_PER_PIXEL];
+            for (int channel = 0; channel < 3; channel++) {
+                float from = brown[channel] & 0xFF;
+                float to = pure[channel] & 0xFF;
+                color[channel] = (byte) Math.round((from + (to - from) * redness) * brightness);
+            }
+            color[3] = (byte) 0xFF;
+            return color;
+        }
         byte[] color = new byte[CellGrid.BYTES_PER_PIXEL];
         float yellow = genome.affinity(CellGrid.YELLOW);
         color[0] = (byte) Math.round(CellGrid.MAX_INTENSITY * genome.affinity(CellGrid.BLUE));
@@ -138,6 +169,16 @@ final class Organism {
         color[2] = (byte) Math.round(CellGrid.MAX_INTENSITY * (yellow + genome.getCarnivore()));
         color[3] = (byte) 0xFF;
         return color;
+    }
+
+    /** Answers whether an action belongs to the alphabet of a chromosome of one stimulus. */
+    private static boolean allowed(Stimulus stimulus, Action action) {
+        for (Action candidate : Alphabet.actions(stimulus)) {
+            if (candidate == action) {
+                return true;
+            }
+        }
+        return false;
     }
 
     Sprite getSprite() {
