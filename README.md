@@ -38,6 +38,12 @@ or more when the queue is longer than the turn, so the whole queue of a genome r
 before the next turn starts. A bacterium that senses nothing runs its default
 chromosome, so it is never left standing still until it starves.
 
+A genome with fifteen advance genes or more grows a flagellum: an animated tail behind the
+body. A flagellated bacterium pays a fifth less for living and for moving but gets a fifth
+less energy from what it eats.
+
+Each bacterium has an energy between 0 and 255, painted as the intensity of its picture.
+
 | Action       | Cost | What it does                                           |
 |--------------|------|--------------------------------------------------------|
 | `TURN_TO`    | 1    | faces the nearest thing one stimulus watches           |
@@ -46,7 +52,7 @@ chromosome, so it is never left standing still until it starves.
 | `TURN_RIGHT` | 1    | turns one step clockwise                               |
 | `TURN_LEFT`  | 1    | turns one step anticlockwise                           |
 | `EAT`        | 15   | eats the plants and the meat around                    |
-| `ATTACK`     | 5    | hurts the bacteria around                              |
+| `ATTACK`     | 10   | hurts the bacteria around                              |
 | `SPLIT`      | 175  | splits in two: sexual with a partner, fission on its own |
 
 The stimuli and the food are looked for in the five by five cells around the anchor, over
@@ -54,7 +60,7 @@ the edges of the world as well.
 
 - **Eat**: every plant around goes down with the chance of the affinity of the genome, and
   every piece of meat with the chance of the share of carnivore. What goes down gives its
-  life times that share — a plant 1.05 times over, meat 1.4 — so a genome fit for a plant
+  life times that share — a plant 1.05 times over, meat 1.2 — so a genome fit for a plant
   eats most of them and a genome unfit for it leaves them standing.
 - **Attack**: every bacterium around is hurt with the chance of the share of carnivore,
   a hundred and twenty points of energy each, and a bacterium left without energy dies on its
@@ -82,7 +88,7 @@ a carnivore, each cell carrying half the life of a plant less the share of carni
 the dead one. Meat loses one point of life per generation, far slower than the four a
 plant loses, so the ground fills with meat as the plants run out. Because a corpse
 shrinks with the gene of the dead one, a world of carnivores runs out of food on its own
-dead: a herbivore leaves 678, a carnivore at half leaves 89 and a pure one leaves nothing.
+dead: a herbivore leaves 580, a carnivore at half leaves 77 and a pure one leaves nothing.
 
 ## The genome
 
@@ -199,8 +205,22 @@ the worth again and the gate is the 180 it was before the attempt was ever charg
 five of the attempt add is a tax on the tries that come to nothing. The die of fission was the
 last neck: five seeds of fifteen thousand ticks end with carnivores in all five worlds and the
 children as carnivorous as the living, 0.28, against two worlds and 0.10 with the die at one in
-a hundred. Attack costs 5 since a herbivore skips it with no effect and no cost, so only a
-carnivore hunts and the gene does not tax the herbivores that carry it. An attack hurts for
+a hundred. Attack costs 10 since 2026-12-16; it was 25 for a pass the same day, 5 since
+2026-12-14 and 15 before: a herbivore skips the action with no effect and no cost, so only
+a carnivore pays it and the gene does not tax the herbivores that carry it. At 5, with
+one-pixel cells, the pure red hunters took the world: over eight seeds of forty thousand
+ticks a fifth of the living bacteria were pure red and nearly half were carnivores, and one
+seed of a hundred and twenty thousand ticks ended with 1 688 pure red of 2 877 — nine of
+every ten carnivores —, averaging 38 % pure red and 62 % carnivores. At 25 the same nine
+runs average 4 % pure red over the eight seeds and 10 % in the long one, with the
+carnivores at 38 % and 46 %: the brown carrion eater keeps the meat and the red hunter is
+a minority. At 15 one seed of a hundred and twenty thousand ticks still averaged 17 % pure
+red and peaked at 46 %; at 40 the attack gene was wiped out, half a per cent pure red and
+no hunter left. The author settled the cost at 10, between the 5 that let the hunters take
+the world and the 25 that measured 4 % and 10 % pure red. Halving the damage to 60 did not
+do it, 19 % pure red against 26 % at 120 over four seeds of forty thousand ticks: what
+wears the gene down is the price of every attack it queues, not the hurt of one hit. An
+attack hurts for
 120 where it used to hurt for 60: five seeds of fifteen thousand ticks end with 488 meat
 eaters on average, 5 of 5 over 10 and 4 of 5 over 50, 1 191 bacteria and the children as
 carnivorous as the living, 0.249 against 0.250 — where 60 ended with 231, 4 of 5 over 10, 664
@@ -208,7 +228,10 @@ bacteria and the children below the living, 0.21 against 0.31. One seed of the f
 to 1 760 carnivores of 2 077 and another stays at 20. Shuffling the chains at seeding draws more
 dice, so those five seeds are other worlds: with the shuffle they end with 187 meat eaters on
 average, 4 of 5 over 10 and 2 of 5 over 50, 686 bacteria, and the children behind the living in
-carnivory, 0.17 against 0.19 (6, 154, 42, 709 and 22 in the five seeds).
+carnivory, 0.17 against 0.19 (6, 154, 42, 709 and 22 in the five seeds). Meat is worth 1.2
+times its life since 2026-12-16, where it was 1.4: a herbivore corpse eaten by a pure carnivore
+falls from 716 to 616 and the cell of a carnivore at half from 90 to 77; the life a corpse
+leaves is unchanged.
 Mutation alone still drags any composition towards the uniform one — a third of each plant,
 half carnivores — because the die is symmetric: the even fifth of it keeps a chain
 from fixing on one symbol for good, and the four fifths that follow the share only scale how fast
@@ -289,14 +312,14 @@ were born among, the world is choosing them.
 Windows (PowerShell):
 
 ```powershell
-javac -d out-engine src\evolution\Action.java src\evolution\Alphabet.java src\evolution\CellGrid.java src\evolution\Chromosome.java src\evolution\Genome.java src\evolution\Headless.java src\evolution\Organism.java src\evolution\Palette.java src\evolution\Simulation.java src\evolution\Sprite.java src\evolution\SpriteFactory.java src\evolution\Stimulus.java
+javac -d out-engine src\evolution\CellGrid.java src\evolution\Chromosome.java src\evolution\Genome.java src\evolution\Headless.java src\evolution\Organism.java src\evolution\Palette.java src\evolution\Simulation.java src\evolution\Sprite.java src\evolution\SpriteFactory.java
 java -cp out-engine evolution.Headless 1 20000
 ```
 
 Linux (bash):
 
 ```bash
-javac -d out-engine src/evolution/{Action,Alphabet,CellGrid,Chromosome,Genome,Headless,Organism,Palette,Simulation,Sprite,SpriteFactory,Stimulus}.java
+javac -d out-engine src/evolution/{CellGrid,Chromosome,Genome,Headless,Organism,Palette,Simulation,Sprite,SpriteFactory}.java
 java -cp out-engine evolution.Headless 1 20000
 ```
 
@@ -312,11 +335,8 @@ src/
         Organism.java      one bacterium: number, parents, place, direction, energy, colour
         Chart.java         the counters of the world over time, one dot per sample
         Inspector.java     the bacteria of the marked square and the detail of one
-        Genome.java        plant and carnivore gene chains, chromosomes
+        Genome.java        genome: chains, chromosomes, their alphabet, Action and Stimulus
         Chromosome.java    one stimulus and the run of actions it queues
-        Alphabet.java      the symbols a gene can take, one alphabet per chain
-        Action.java        the actions and what each one costs
-        Stimulus.java      what a chromosome watches for
         Palette.java       the named colours of the world, as RGB (no JavaFX)
         Sprite.java        frames of a creature and which one each direction paints
         SpriteFactory.java outlines of the bacterium and their turns

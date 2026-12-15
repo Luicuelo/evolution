@@ -4,6 +4,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
+import evolution.Genome.Action;
+import evolution.Genome.Stimulus;
+
 /**
  * The bacteria. Every {@link #TICKS_PER_TURN} ticks each of them reads its chromosomes, queues the
  * actions of those whose stimulus holds, and then runs one action per tick. When no chromosome of
@@ -46,15 +49,16 @@ final class Simulation {
     private static final float PLANT_WORTH = 1.05f;
     /**
      * Share of the life of meat that turns into energy when a bacterium eats it. A mouthful of one
-     * cell of 127 life gives 178, well over the 133 a grown plant gives to a genome fit for it, so
-     * a herbivore that comes across a corpse eats well and a carnivore eats better on meat than on
+     * cell of 127 life gives 152, over the 133 a grown plant gives to a genome fit for it, so a
+     * herbivore that comes across a corpse eats well and a carnivore eats better on meat than on
      * the plants it gives up. What a dead one leaves is not fixed: the cells carry half the life of
      * a plant less the share of carnivore of the dead bacterium, so a corpse of four cells of a
-     * herbivore is worth 678 and the single cell of a carnivore at half is worth 89, and the corpse
+     * herbivore is worth 580 and the single cell of a carnivore at half is worth 77, and the corpse
      * of a pure carnivore is worth nothing at all. That is what stops a world of carnivores: the
-     * more of them there are, the less there is to eat on their own dead.
+     * more of them there are, the less there is to eat on their own dead. It was 1.4 and it is 1.2
+     * since 2026-12-16.
      */
-    private static final float MEAT_WORTH = 1.4f;
+    private static final float MEAT_WORTH = 1.2f;
     /** Energy an attack takes away from each bacterium it hurts. */
     private static final int ATTACK_DAMAGE = 120;
     /** Cells around the anchor where the stimuli and the food are looked for. */
@@ -85,6 +89,12 @@ final class Simulation {
      * fifteen tries in a turn.
      */
     private static final int ATTEMPT_COST = 5;
+    /** Share of the cost of an advance that a flagellated bacterium pays: a fifth less. */
+    private static final float FLAGELLUM_MOVE_SHARE = 0.8f;
+    /** Share of the energy of a meal that a flagellated bacterium gets: a fifth less. */
+    private static final float FLAGELLUM_EAT_SHARE = 0.8f;
+    /** Share of the living cost that a flagellated bacterium pays: a fifth less. */
+    private static final float FLAGELLUM_LIVING_SHARE = 0.8f;
     /** Bacteria the world starts with. */
     private static final int BACTERIA = 200;
     /** Cells tried to find a plant for a bacterium to be born on before taking any cell. */
@@ -96,6 +106,7 @@ final class Simulation {
             {Organism.Direction.SW, Organism.Direction.S, Organism.Direction.SE}};
 
     private final Random random;
+    private final SpriteFactory sprites = new SpriteFactory();
     private final List<Organism> bacteria = new ArrayList<>();
     /** Children born since the world started: over the population, the turns the world has taken. */
     private long births;
@@ -123,10 +134,11 @@ final class Simulation {
         for (int generation = 0; generation < PLANT_WARM_UP; generation++) {
             cells.grow(random);
         }
-        Sprite sprite = new SpriteFactory().getBacteria();
+        Sprite sprite = sprites.getBacteria();
         Organism.Direction[] directions = Organism.Direction.values();
         for (int i = 0; i < BACTERIA; i++) {
-            Organism bacterium = new Organism(sprite, Genome.random(random), nextId++, 0, 0);
+            Organism bacterium = new Organism(sprite, sprites.getFlagellum(),
+                    Genome.random(random), nextId++, 0, 0);
             bacterium.setDirection(directions[random.nextInt(directions.length)]);
             place(cells, bacterium);
             cells.addOrganism(bacterium);
@@ -164,7 +176,11 @@ final class Simulation {
     private void startTurn(CellGrid cells) {
         for (int i = 0; i < bacteria.size(); i++) {
             Organism bacterium = bacteria.get(i);
-            bacterium.setEnergy(bacterium.getEnergy() - ENERGY_PER_TURN);
+            float living = ENERGY_PER_TURN;
+            if (bacterium.isFlagellated()) {
+                living *= FLAGELLUM_LIVING_SHARE;
+            }
+            bacterium.setEnergy(bacterium.getEnergy() - living);
             if (bacterium.getEnergy() <= 0) {
                 bacteria.remove(i--);
                 cells.removeOrganism(bacterium);
@@ -245,7 +261,11 @@ final class Simulation {
                 }
             }
         }
-        bacterium.setEnergy(bacterium.getEnergy() - step.getAction().getCost());
+        float cost = step.getAction().getCost();
+        if (step.getAction() == Action.ADVANCE && bacterium.isFlagellated()) {
+            cost *= FLAGELLUM_MOVE_SHARE;
+        }
+        bacterium.setEnergy(bacterium.getEnergy() - cost);
         return bacterium.getEnergy() > 0;
     }
 
@@ -294,6 +314,9 @@ final class Simulation {
                     }
                 }
             }
+        }
+        if (bacterium.isFlagellated()) {
+            gain = Math.round(gain * FLAGELLUM_EAT_SHARE);
         }
         bacterium.setEnergy(bacterium.getEnergy() + gain);
     }
@@ -362,8 +385,8 @@ final class Simulation {
         Genome genome = bacterium.getGenome().child(
                 partner == null ? bacterium.getGenome() : partner.getGenome(), random);
         long parent = bacterium.getId();
-        Organism child = new Organism(bacterium.getSprite(), genome, nextId++, parent,
-                partner == null ? parent : partner.getId());
+        Organism child = new Organism(bacterium.getSprite(), sprites.getFlagellum(), genome,
+                nextId++, parent, partner == null ? parent : partner.getId());
         child.setDirection(bacterium.getDirection());
         child.setX(room[0]);
         child.setY(room[1]);

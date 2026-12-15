@@ -264,4 +264,150 @@ final class Genome {
     float getCarnivore() {
         return carnivore;
     }
+
+    /** What one gene makes a bacterium do, the energy it costs to run it and the two letters it is written with. */
+    enum Action {
+        /** Turn towards the target of the stimulus. */
+        TURN_TO("TT", 1),
+        /** Turn away from it. */
+        TURN_AWAY("TA", 1),
+        /** Run one cell forward. */
+        ADVANCE("AD", 2),
+        /** Turn right. */
+        TURN_RIGHT("TR", 1),
+        /** Turn left. */
+        TURN_LEFT("TL", 1),
+        /** Eat every plant around. */
+        EAT("EA", 15),
+        /** Attack every bacterium around: the share of carnivore is the chance of hurting each one. */
+        ATTACK("AT", 10),
+        /**
+         * Split into a child: the young leaves with this plus the attempt, so the two together are
+         * what a birth takes from the parent and nothing is made or destroyed.
+         */
+        SPLIT("SP", 175);
+
+        /** Two letters the action is written with in the detail of the inspector. */
+        private final String code;
+        /** Energy the action takes away from the bacterium that runs it. */
+        private final int cost;
+
+        Action(String code, int cost) {
+            this.code = code;
+            this.cost = cost;
+        }
+
+        /** Two letters the action is written with in the detail of the inspector. */
+        String getCode() {
+            return code;
+        }
+
+        /** Energy the action takes away from the bacterium that runs it. */
+        int getCost() {
+            return cost;
+        }
+    }
+
+    /**
+     * What a chromosome watches for: a plant, one colour of plant, meat, another bacterium, the kind
+     * of bacterium it is, or nothing at all. Every one of them is looked for inside the influence of
+     * the anchor of the organism that carries it, and each carries the actions a chromosome of it
+     * can queue.
+     */
+    enum Stimulus {
+        /** Any plant: eating it, walking to it or away from it. */
+        PLANT(0, new Action[] {
+                Action.EAT, Action.TURN_TO, Action.TURN_AWAY, Action.ADVANCE, Action.TURN_LEFT,
+                Action.TURN_RIGHT}),
+        /** A yellow plant. */
+        YELLOW(CellGrid.YELLOW, new Action[] {
+                Action.EAT, Action.TURN_TO, Action.TURN_AWAY, Action.ADVANCE, Action.TURN_LEFT,
+                Action.TURN_RIGHT}),
+        /** A green plant. */
+        GREEN(CellGrid.GREEN, new Action[] {
+                Action.EAT, Action.TURN_TO, Action.TURN_AWAY, Action.ADVANCE, Action.TURN_LEFT,
+                Action.TURN_RIGHT}),
+        /** A blue plant. */
+        BLUE(CellGrid.BLUE, new Action[] {
+                Action.EAT, Action.TURN_TO, Action.TURN_AWAY, Action.ADVANCE, Action.TURN_LEFT,
+                Action.TURN_RIGHT}),
+        /** Meat left by a bacterium that died. */
+        MEAT(0, new Action[] {
+                Action.EAT, Action.TURN_TO, Action.TURN_AWAY, Action.ADVANCE, Action.TURN_LEFT,
+                Action.TURN_RIGHT}),
+        /** Another bacterium: splitting and walking to it. */
+        BACTERIUM(0, new Action[] {
+                Action.SPLIT, Action.TURN_TO, Action.ADVANCE, Action.TURN_LEFT, Action.TURN_RIGHT}),
+        /** Another bacterium that feeds on plants: attacking it, walking to it or away. */
+        HERBIVORE(0, new Action[] {
+                Action.ATTACK, Action.TURN_TO, Action.TURN_AWAY, Action.ADVANCE, Action.TURN_LEFT,
+                Action.TURN_RIGHT}),
+        /**
+         * Another bacterium that feeds on meat: there is nothing to attack, because an attack leaves
+         * carnivores alone, so what is left is walking to it or away from it.
+         */
+        CARNIVORE(0, new Action[] {
+                Action.TURN_TO, Action.TURN_AWAY, Action.ADVANCE, Action.TURN_LEFT, Action.TURN_RIGHT}),
+        /**
+         * No other bacterium within the influence: the stimulus of a bacterium on its own. It watches
+         * for an absence, so it has no target cell of its own and a turn towards it does nothing.
+         */
+        ALONE(0, new Action[] {
+                Action.SPLIT, Action.ADVANCE, Action.TURN_LEFT, Action.TURN_RIGHT}),
+        /**
+         * Nothing at all: the chromosome of the default run. It never has a target, so the only way it
+         * runs is when no other chromosome of the turn has anything to do, which keeps a bacterium
+         * surrounded by the wrong food from standing still until it starves.
+         */
+        NONE(0, new Action[] {
+                Action.TURN_LEFT, Action.TURN_RIGHT, Action.ADVANCE});
+
+        /** Species of plant it watches, as the palette index the grid uses, or 0 for none. */
+        private final int plant;
+        /** Actions a chromosome of this stimulus can queue. */
+        private final Action[] actions;
+
+        Stimulus(int plant, Action[] actions) {
+            this.plant = plant;
+            this.actions = actions;
+        }
+
+        /** Species of plant it watches, or 0 when it watches none. */
+        int getPlant() {
+            return plant;
+        }
+
+        /** Actions a chromosome of this stimulus can queue. */
+        Action[] getActions() {
+            return actions;
+        }
+    }
+
+    /**
+     * The symbols a gene can take, one alphabet for each chain: the plants of the plant chain and
+     * the genes of the carnivore chain, while the actions of a chromosome are carried by each
+     * stimulus. A gene is born and mutates only within the alphabet of its own place, so a plant
+     * gene can never turn into an action, a carnivore gene into a plant nor an action of one
+     * stimulus into an action that stimulus cannot use: what a lost symbol loses is nothing,
+     * because the mutation of the genes around it goes on drawing from the same alphabet.
+     */
+    static final class Alphabet {
+        /** The yellow plant of the grid as a gene of the plant chain. */
+        static final byte YELLOW = (byte) CellGrid.YELLOW;
+        /** The green plant of the grid as a gene of the plant chain. */
+        static final byte GREEN = (byte) CellGrid.GREEN;
+        /** The blue plant of the grid as a gene of the plant chain. */
+        static final byte BLUE = (byte) CellGrid.BLUE;
+        /** The gene of a herbivore in the carnivore chain. */
+        static final byte HERBIVORE = 0;
+        /** The gene of a carnivore in the carnivore chain. */
+        static final byte CARNIVORE = 1;
+        /** Symbols of the plant chain: one gene per plant of the world, in this order. */
+        static final byte[] PLANTS = {YELLOW, GREEN, BLUE};
+        /** Symbols of the carnivore chain: the gene of a herbivore and the gene of a carnivore. */
+        static final byte[] CARNIVORES = {HERBIVORE, CARNIVORE};
+
+        private Alphabet() {
+        }
+    }
 }

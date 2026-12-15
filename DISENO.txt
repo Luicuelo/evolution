@@ -1,0 +1,769 @@
+TRES PASTOS
+Notas de diseno - estado del 2026-12-16
+Simulacion evolutiva sobre el esqueleto "evolution" (JavaFX).
+Este documento recoge lo ya decidido e implementado: donde el borrador
+decia una cosa y se ha decidido otra, prevalece lo decidido. Lo que aun
+no esta hecho va marcado como PENDIENTE.
+
+
+0. IDEA CENTRAL
+-------------------------------------------------------------------------------
+- Economia energetica sin funcion de fitness explicita: la seleccion emerge
+  de la energia y de la reproduccion.
+- Genoma = cromosomas de acciones por estimulo + cadena de genes de planta
+  + cadena de genes H/C. Todos los genes se pagan al ejecutar la accion.
+- La velocidad no es un gen: es el numero de movimientos del programa, y
+  cada movimiento se paga. Dos ADVANCE = doble distancia, doble gasto.
+- Especializacion: cada rasgo es una cadena de genes y su valor es la
+  cuota de cada simbolo en ella (afinidad = cuota de esa planta; carnivoro
+  = cuota de genes C). El carnivoro recorta todas las afinidades a la vez
+  (medio carnivoro usa cada planta a la mitad). Defensa (d) y resistencia
+  (e) quedan para v2.
+
+
+1. BASE TECNICA
+-------------------------------------------------------------------------------
+- JavaFX, javac directo (sin build tool), codigo en subconjunto Java 17
+  (switch de flecha). Compilar con JDK 17 explicito: el javac del PATH es
+  1.8 y ya no admite el codigo.
+- Ventana 800 x 800 por defecto, cellSize 2 -> rejilla de 400 x 400 celdas
+  toroidal. Parametros --width, --height, --cell-size.
+- CellGrid es a la vez estado del mundo (plantas, carne, indice de
+  organismos por celda) y framebuffer de salida. El modelo y la pintura
+  comparten clase; paint() no pregunta nada al modelo, solo estampa el
+  estado. (El borrador separaba rejilla de modelo y framebuffer; se
+  decidio fusionarlos.)
+- La energia es un numero (float desde el 2026-12-15, para que el
+  descuento del 20 % del flagelo sea exacto) de 0 a 255 y es tambien
+  el fade del dibujo: el modelo esta medido en unidades de pintura. El
+  excedente por encima de 255 se pierde al comer; el inspector la
+  muestra redondeada.
+- Un unico Random por Simulation, INYECTADO en el constructor (semilla
+  reproducible), orden fijo de iteracion, sin HashMap ni streams en el
+  bucle caliente. WorldRenderer pasa new Random(); Headless pasa una
+  semilla fija y la misma semilla da la misma corrida.
+- 60 ticks por segundo (FrameTimer, hasta 4 ticks de recuperacion por
+  pulso). Un turno son 10 ticks; una generacion de plantas, 25 ticks.
+- Paleta de 22 colores con nombre (enum Palette, matriz de 256 entradas).
+  La forma dice la direccion; la intensidad dice la energia. Herbivoro
+  (c < 0.35): mezcla de afinidades: amarilla pinta rojo y verde, verde
+  pinta verde, azul pinta azul y la cuota de carnivoro pinta rojo. Carnivoro
+  (c >= 0.35): mezcla de SADDLEBROWN (0x8B4513) a RED (0xFF0000) segun los genes
+  ATTACK que lleve (solo cuentan los cromosomas cuyo alfabeto lo admite):
+  0 marron rojizo (carronero), 1 y 2 mas rojos, 3 o mas rojo puro (cazador);
+  los tres canales se multiplican por c, asi uno en el umbral 0.35 sale mas
+  apagado que un carnivoro puro o un carronero puro (c = 1). Fondo negro;
+  las plantas se pintan al 50 % de su mezcla para quedar detras de las
+  bacterias.
+- Motor puro sin JavaFX: Palette es fichero propio con los colores como
+  RGB (bytes identicos a los javafx.Color) y BYTES_PER_PIXEL vive en
+  CellGrid. Todo salvo las cuatro clases de ventana (Evolution,
+  WorldRenderer, Chart, Inspector) compila y corre sin el toolkit;
+  Headless (semilla + ticks) es el runner de motor puro.
+
+
+2. MUNDO
+-------------------------------------------------------------------------------
+- Rejilla toroidal: la columna siguiente a la ultima es la primera, y la
+  fila siguiente a la ultima es la primera. Todo movimiento y toda
+  busqueda envuelven los bordes.
+- Tres plantas: amarilla (DARKGOLDENROD), verde (DARKGREEN) y azul
+  (DARKBLUE), como indices de paleta. La planta y la carne son dos capas
+  independientes (background/state y meat): una celda puede tener planta y
+  carne a la vez. La carne no bloquea el renacer de la planta; el borrador
+  pedia un solo slot de comida y bloqueo, y prevalece lo implementado. Al
+  pintar, la carne tapa a la planta si coinciden, y EAT cobra las dos de la
+  misma celda.
+- Las plantas crecen por generaciones, no por parches gaussianos:
+  * Vida por celda de 0 a 255; nace a 255.
+  * Decaimiento: 4 por generacion + 3 por cada planta vecina (las plantas
+    de un parche comen del mismo parche). A cero, la celda queda libre.
+  * Nacimiento: celda vacia con 1 o 2 vecinas vivas; con 3 o mas nunca
+    nace (solo crece el frente irregular de la isla).
+  * Padre: la vecina adulta con mas vida. Ventana adulta: 50 <= vida < 200.
+    Por encima de 200 es un nino (recien nacida) y no reproduce; por
+    debajo de 50 es vieja y tampoco, como en el mundo real.
+  * Probabilidad de nacimiento: 75 % x vida del padre / 255, asi que cae
+    con la edad dentro de la ventana adulta (maximo real ~58 %).
+  * La especie del hijo es la del padre.
+  * Isla nueva: 3 celdas en un cuadrado de 3 x 3, una cada 7 generaciones.
+  * Arranque: 400 generaciones de calentamiento antes de soltar bacterias.
+- Carne: toda muerte deja carne. Lado 2 (4 celdas) si carnivoro < 0.35,
+  lado 1 (1 celda) si no. Vida por celda = round(127.5 x (1 - carnivoro)):
+  el cadaver de un carnivoro puro no vale nada, y un mundo de carnivoros se
+  queda sin comida en sus propios muertos. Decae 1 por generacion.
+- Sin comprobacion de ocupacion al mover ni al nacer (decision tomada,
+  ver 10; el borrador pedia una bacteria por celda de anclaje y no se
+  implemento). El sprite se extiende 12 x 12 celdas de dibujo alrededor
+  del ancla; dos organismos pueden solaparse en pantalla.
+- 8 direcciones. Semilla inicial: 200 bacterias a energia llena (255),
+  colocadas sobre planta (hasta 5000 intentos), direccion al azar.
+
+
+3. ORGANISMO
+-------------------------------------------------------------------------------
+Campos: sprite compartido, genoma, color BGRA, ancla (x, y), direccion,
+energia (0..255), cola de pasos del turno, id y los ids del padre y de la
+madre. Lleva ademas un bit flagelado, calculado al nacer a partir de sus
+genes: es flagelado si suma 15 o mas genes ADVANCE en los cromosomas cuyo
+alfabeto admite la accion (FLAGELLUM_ADVANCES). El bit decide el sprite
+animado del flagelo y los tres descuentos de abajo. El id es un contador
+de Simulation que empieza en 1: las 200
+sembradas llevan padre y madre a 0. En el split sexual el padre es el que
+se divide y la madre la pareja; en la fision los dos son el mismo. Los ids
+sirven para seguir una linea y para hablar de un individuo concreto, no
+para decidir nada: la corrida con la misma semilla da el mismo CSV que
+antes de anadirlos. Sin edad (v2).
+
+Acciones y costes (enteros, fijos; el borrador pedia costes float con
+descuento por resistencia e y mantenimiento kappa por gen: no aplicado):
+  TURN_TO / TURN_AWAY ......... 1
+  TURN_RIGHT / TURN_LEFT ...... 1
+  ADVANCE ..................... 2
+  EAT ......................... 15
+  ATTACK ...................... 10
+  SPLIT ....................... 175 (mas 5 de intento; umbral 180)
+
+Metabolismo: 2 de energia por turno (cada 10 ticks); un flagelado paga
+1.6 (x 0.8).
+Energia <= 0 en cualquier momento -> muerte inmediata; deja carne.
+
+Flagelo (2026-12-15, valores de prueba): el flagelado paga el 20 % menos
+  por ADVANCE (1.6 en vez de 2) y por vivir (1.6 en vez de 2), y obtiene
+  el 20 % menos de energia de comer (la ganancia del EAT se multiplica
+  por 0.8 y se redondea). Los demas costes (giros, EAT, ATTACK, SPLIT,
+  intento) no llevan descuento. Medido a 30.000 ticks y 16 semillas:
+  la cuota de flagelados sube del 15 % al 42 % frente al 17 % del control
+  neutro (factores a 1) y los genes ADVANCE medios pasan de 10.4 a 13.4
+  frente a 9.5 del control, o sea el tradeoff selecciona a favor.
+
+EAT: recorre el cuadrado de 5 x 5 (INFLUENCE 2) alrededor del ancla.
+  Planta: dado por celda con probabilidad = afinidad efectiva; la que
+    falla queda en el mundo. Ganancia = afinidad x vida x 1.05.
+  Carne: dado por celda con probabilidad = carnivoro.
+    Ganancia = carnivoro x vida x 1.2.
+  Planta y carne de la misma celda se cobran las dos.
+ATTACK: cuadrado de 5 x 5; un dado por bacteria con probabilidad =
+  carnivoro; la que falla no sufre. Dano fijo de 120 por acierto. La
+  victima muere en su propio tick si queda a cero.
+  Solo ataca quien cuenta como carnivoro (c >= 0.35): el herbivoro omite
+  ATTACK sin efecto ni coste, asi que el gen no le penaliza. Las
+  carnivoras del cuadro (mismo umbral 0.35) se saltan sin dado: no se
+  matan entre ellas. Si no queda ninguna victima valida, la accion pasa
+  sin coste y sin efecto. Coste 10 desde el 2026-12-16 (25 unas horas
+  el mismo dia, 5 desde el 2026-12-14, 15 antes); ver 9.
+Reproduccion: ver seccion 5. El hijo nace con 180 (los 175 de la division
+  mas los 5 del intento), de modo que un nacimiento no crea ni destruye
+  energia y lo pagado por el intento acaba en el hijo. El umbral es 180,
+  sin reserva: el padre que se divide con lo justo sale con 1 y muere en
+  el cobro del turno siguiente, asi que un nacimiento puede costar el
+  padre.
+
+
+4. GENOMA
+-------------------------------------------------------------------------------
+Estimulos (enum Stimulus dentro de Genome, un cromosoma por estimulo,
+  con cadena o vacio):
+  PLANT, YELLOW, GREEN, BLUE, MEAT, BACTERIUM, HERBIVORE, CARNIVORE,
+  ALONE, NONE.
+- ALONE dispara cuando NO hay ninguna otra bacteria en la influencia:
+  es el estimulo de la soledad y la puerta genomica a la fision. No tiene
+  celda objetivo; girar hacia el no hace nada. Usa el mismo radio que el
+  resto de estimulos (INFLUENCE = 2).
+- NONE es la secuencia por defecto: obligatoria en todo genoma, nunca se
+  pierde. Se encola si ningun otro cromosoma del turno tiene objetivo.
+- HERBIVORE / CARNIVORE clasifican a la otra bacteria por su gen
+  carnivoro (umbral 0.35).
+- Genoma al azar: los diez cromosomas existen siempre y 5 de los 9 sentidos
+  (ALONE incluido) se sortean con una cadena de 4 a 8 acciones al azar; los
+  otros 4 nacen vacios, sin ninguna accion, y el NONE obligatorio lleva
+  cadena. Un cromosoma vacio no encola nada y no cuenta como turno, pero
+  existe: es el sitio donde puede nacer un gen por mutacion. Cadena de
+  plantas de 20 genes (19 sorteados entre amarilla y verde, mas 1 azul) y
+  cadena de carnivoro de 11 (10 H y 1 C): el arranque nace con azul 1/20 y
+  c 1/11, sin ninguna linea adaptada al azul, asi que cualquier azul o
+  carnivoro que aparezca despues sale de la mutacion y de la seleccion del
+  mundo.
+- Alfabeto por contexto: las acciones por estimulo viven en Stimulus
+  (getActions) y los simbolos de las cadenas en Genome.Alphabet (clase
+  interna): los genes de la cadena de plantas son Y/G/B y los de la
+  cadena de carnivoro son H/C. Un gen solo nace y solo muta dentro del
+  alfabeto de su sitio: un gen de planta nunca se convierte en accion.
+- Turno de 10 ticks: al empezar se encolan TODOS los cromosomas cuyo
+  estimulo tiene objetivo y que tienen genes, en orden de ordinal; la cola
+  se reparte entre los ticks (acciones por tick = ceil(cola / 10)), de modo
+  que el genoma entero se ejecuta antes de que acabe el turno. Dos ADVANCE
+  en la cadena = doble velocidad y doble coste.
+
+
+5. REPRODUCCION Y HERENCIA
+-------------------------------------------------------------------------------
+SPLIT con vecino (sexual, como hasta ahora):
+- Busca la bacteria mas cercana (estimulo BACTERIUM) en la influencia,
+  PERO solo del mismo tipo: un herbivoro no ve carnivoros y al reves. Si
+  solo hay bacterias del tipo contrario, BACTERIUM no dispara (no encola
+  el cromosoma y el SPLIT cae en la fision). Los estimulos HERBIVORE y
+  CARNIVORE siguen viendo al otro tipo aunque no sea pareja: el carnivoro
+  los caza y el herbivoro puede asociar CARNIVORE con huir (TURN_AWAY),
+  que es lo que permite que evolucione el huir.
+- Exige energia > 180 (175 de la division + 5 del intento, sin reserva) y
+  cobra 5 por el intento antes de buscar pareja. El hijo nace en una de las
+  8 celdas vecinas al azar (sin comprobar ocupacion), con la direccion del
+  padre y 180 de energia. El padre paga 180 en total, asi que si entro con
+  lo justo sale con 1 y muere en el cobro siguiente; si traia mas de 181,
+  le queda lo que traia de mas.
+
+SPLIT sin vecino (fision asexual, decidida e implementada):
+- La bacteria es su propio padre y su propia madre: se llama al MISMO
+  codigo de recombinacion con ella misma como ambos progenitores.
+- Probabilidad baja: 2 % por intento (FISSION_PERCENT), el doble desde
+  el 2026-12-14. El intento se cobra igual (5) aunque no salga el hijo,
+  como el sexual fallido: un gen SPLIT que no encuentra pareja no es un
+  dado gratis.
+- Mismo coste y misma energia del hijo que el sexual. Con el 2 %, una
+  linea solitaria crece despacio en vez de explotar, y la poblacion puede
+  recuperarse tras un desplome (sin el, el requisito de pareja creaba un
+  umbral de Allee sin retorno). El porque del cambio: con quince intentos
+  por turno (gate 180) el 1 % daba hijo en el 14 % de los turnos y el 2 %
+  lo deja en el 26 %, que es la unica forma de que una linea carnivora
+  solitaria, que nunca encuentra pareja, llegue a tener descendencia.
+
+Coste del intento (ATTEMPT_COST = 5) y precio de la division (SPLIT = 175),
+sin reserva para el padre: el intento se puso el 2026-12-13 y se rebajo el
+2026-12-14 (de 15 a 8 y de 8 a 5); la reserva de 45 vivio unas horas del
+2026-12-14 y se quito:
+- Con ocho genes SPLIT una bacteria sola tiraba ocho dados de fision al
+  turno y no pagaba nada por los siete que fallaban, asi que la seleccion
+  subia la cuota de SPLIT en ALONE del 24 % al 85 % (medido, ver 9).
+- Sin reserva el gate es el precio: 175 de la division mas 5 del intento,
+  o sea 180, el mismo umbral que habia antes de cobrar el intento (180 de
+  division y gate 180). El padre que se divide con lo justo entra con 181
+  y sale con 1, de modo que muere en el cobro del turno siguiente. Es
+  decision del autor ("si muere que muera"): el nacimiento se paga con el
+  padre y el mundo no gana energia.
+- La reserva de 45 existio unas horas del 2026-12-14 (gate 200, padre con
+  46) y se quito porque el gate alto frenaba justo al carnivoro: medido a
+  15.000 ticks en cinco semillas, con el gate a 200 la c de los nacidos
+  era 0.075 frente a 0.176 de los vivos, o sea el mundo seleccionaba EN
+  CONTRA del gen. Una reserva menor (20, gate 175) la subia a 0.26, pero
+  el autor prefirio el umbral al precio y sin reserva (ver 9).
+- Lo que el intento no arregla solo: quien no llega al gate no tira el
+  dado. Y bajar el gate sube el gasto de la linea solitaria, porque caben
+  mas intentos por turno: quince a 180, once a 200 con reserva 45, siete a
+  8 y tres a 15, o sea hasta 75 de energia por turno en intentos que no
+  salen si el cromosoma ALONE va lleno de SPLIT.
+- Un gen sin energia ni para intentarlo (<= 180) no paga y no tira: el
+  cobro va despues del gate, no antes (la variante que cobraba antes
+  hundia el mundo, ver 9).
+
+Umbral de carnivoro (CARNIVORE_SHARE = 0.35 en vez de 0.4), bajado el
+2026-12-14:
+- Decide tres cosas a la vez: con quien se empareja (mismo tipo), a quien
+  deja intacto un ataque y si el cadaver es de cuatro celdas o de una. Al
+  bajarlo, la banda 0.35-0.40 pasa al lado carnivoro: esos individuos ya
+  pueden emparejarse con carnivoros, un ataque no los toca y su cadaver
+  se queda en una celda de round(127.5 x (1 - c)) en vez de cuatro.
+- No cambia el gen: la cuota c la mueven la mutacion y la seleccion. Un
+  mundo con la c media por debajo de 0.3 no gana carnivoros por mover la
+  barra; solo cambia de lado la banda que ya estaba cerca de ella.
+
+Recombinacion (Chromosome.mix y Genome.mixed, igual para sexual
+  y fision):
+- Dominante al azar una vez por cromosoma (y una vez por cadena): el
+  sorteo elige que progenitor es el dominante para todo el cromosoma, no
+  locus a locus; despues, en cada posicion el dado 70/20/5/5 decide. Un
+  progenitor con el cromosoma vacio cuenta como cadena vacia.
+- Un dado por posicion: 70 % gen dominante, 20 % gen del otro, 5 % los
+  dos, 5 % desaparece. La longitud esperada se mantiene; una cadena puede
+  quedarse sin ningun gen, pero el cromosoma NO desaparece: se hereda
+  vacio y el hijo lo tiene igual. El NONE se restaura desde el progenitor
+  si la mezcla lo deja sin genes (una bacteria sin secuencia por defecto
+  no haria nada cuando no ve nada).
+- Cromosoma vacio que se llena (Chromosome.born): 1 % por cromosoma vacio
+  y nacimiento (BIRTH_PERCENT) de que nazca con una accion al azar de su
+  alfabeto. Sin ese dado un cromosoma vaciado no se llenaria nunca, porque
+  la mutacion del 1 % por gen solo cambia genes que ya existen. Medido en
+  200.000 nacimientos de una cadena: 1.03 % de los cromosomas que estaban
+  vacios reciben un gen y 0.53 % de los que tenian genes los pierden
+  todos, asi que un rasgo perdido puede volver y uno nuevo puede aparecer.
+- Mutacion: 1 % por gen (MUTATION_PERCENT) de pasar por el dado, tanto
+  en las cadenas de plantas y de carnivoro (Genome.mutate) como en los
+  cromosomas (Chromosome.mix), que tienen su propio dado uniforme.
+  En las cadenas el simbolo nuevo se sortea entre todo el alfabeto con
+  AFFINITY_PERCENT = 80: cuatro quintos del peso siguen la cuota que ese
+  simbolo ya tiene en la cadena y el quinto restante reparte por igual,
+  asi que el dado es un mixto del dado uniforme (A = 0, el primero) y del
+  dado de la cuota (A = 100) y ningun simbolo del alfabeto pesa cero.
+  Ningun gen esta protegido: el dado puede perder el ultimo gen de un
+  simbolo y el quinto uniforme puede devolver uno que la cadena ya no
+  tiene.
+
+Bloque metabolico (cadenas de plantas y de carnivoro):
+- Misma herencia que los cromosomas (dados 70/20/5/5 por posicion) y 1 %
+  por gen de mutacion, pero el dado de la mutacion de las cadenas es el
+  mixto con AFFINITY_PERCENT, no el uniforme de las acciones.
+- No hay minimo de un gen por simbolo ni guarda en el dado: la herencia y
+  la mutacion pueden dejar una cadena sin un simbolo, y entonces esa
+  planta vale 0 para ese genoma (un genoma sin genes C es herbivoro puro;
+  sin genes H, carnivoro puro). Un simbolo ausente no pesa por su cuota,
+  pero si por el quinto uniforme, asi que vuelve a nacer. Medido: un
+  genoma con un solo gen azul lo pierde en 0.89 % de los nacimientos (1 de
+  112) y una cadena sin azul lo recupera en 1 de 74.
+- La fuerza de la deriva es tasa x (1 - AFFINITY_PERCENT/100): el mixto
+  no cambia el destino (la unica composicion estacionaria de un dado
+  simetrico es la uniforme) y solo escala la traccion del dado uniforme.
+  Control neutro (10 poblaciones de 200), cuota de azul hasta 1/3:
+    dado uniforme al 1 % por gen (regla original) .. 0.31 en 400 gen.
+    mixto 25 %, 5 % por gen ...................... 0.30 en 50, 0.34 en 100
+    mixto 50 %, 5 % por gen ...................... 0.26 en 50, 0.31 en 100
+    mixto 80 %, 5 % por gen ...................... 0.24 en 100, 0.31 en 200
+    mixto 80 %, 1 % por gen, sin guarda .......... 0.08 en 100, 0.12 en 200
+  Con 1 % por gen y A = 80 (producto 0.2 %) el azul llega a 0.30 en unas
+  1200 generaciones: la deriva deja de dominar una corrida de cientos de
+  generaciones de bacteria, pero sigue estando.
+
+Conjugacion como accion, disomia y sexo obligatorio: no implementados
+  (v2). La fision asexual ya cubre el hueco que el borrador asignaba a la
+  conjugacion.
+
+
+6. PRESUPUESTO DE RASGOS
+-------------------------------------------------------------------------------
+Implementado en v1: solo afinidades de planta (p) y carnivoro (c).
+  p_A + p_B + p_C = 1 por construccion (son cuotas de la cadena de genes)
+  afinidad efectiva a la planta i = p_i x (1 - c); p_i puede ser 0
+  c en [0, 1]: probabilidad de comer carne y de acertar un ataque.
+Defensa (d) y resistencia (e) del borrador: PENDIENTE v2. No hay
+  descuento por resistencia ni mitigacion de dano; el unico descuento de
+  coste es el del flagelo (20 % en ADVANCE y metabolismo, ver 3). El
+  coste de ADVANCE de base es fijo (2) y el dano de ATTACK es fijo (120).
+
+Color de la bacteria, en BGRA:
+  Herbivoro (c < 0.35), canal a canal desde las afinidades:
+    B = 255 x p_azul x (1 - c)
+    G = 255 x (p_amarilla + p_verde) x (1 - c)
+    R = 255 x (p_amarilla x (1 - c) + c)
+    La amarilla pinta rojo y verde (de eso esta hecha); la cuota de
+    carnivoro pinta rojo; una bacteria inutil sale oscura.
+  Carnivoro (c >= 0.35), segun los genes ATTACK que lleve en los
+  cromosomas cuyo alfabeto lo admite (solo HERBIVORE):
+    t = min(1, genes_ATTACK / 3)
+    canal = round((SADDLEBROWN + (RED - SADDLEBROWN) x t) x c)
+    con SADDLEBROWN = 0x8B4513 y RED = 0xFF0000: 0 genes de ataque da
+    marron rojizo (carronero), 1 y 2 interpolan, 3 o mas da rojo puro
+    (cazador); los tres canales se multiplican por c, asi uno en el
+    umbral 0.35 sale mas apagado que un carnivoro puro o un carronero
+    puro (c = 1). El alfa es siempre 0xFF.
+  Las celdas de intensidad maxima (contorno y extremos) NO se atenuan
+  mientras la energia sea >= SOLID_FADE (50), asi la bacteria viva destaca
+  sobre el fondo; por debajo de 50 si se atenuan, con un factor que va de
+  1 en 50 a 0 en energia 0, de modo que se apaga poco a poco en vez de
+  desaparecer de golpe al morir. El interior se funde siempre con la
+  energia (energia / 255).
+
+Calibracion del borrador (torneo de valores marginales): no aplicada.
+  Los coeficientes vigentes se han fijado midiendo densidad y colapsos:
+  SPLIT = 175 (hijo 180), intento de split 5, sin reserva, mantenimiento
+  2 por turno, EAT 15, ATTACK 10, dano 120, planta x 1.05, carne x 1.2.
+  Flagelo: 15 genes ADVANCE, x 0.8 en ADVANCE, metabolismo y comida; los
+  factores del flagelo siguen en prueba y se ajustaran si hace falta.
+
+
+7. EJECUCION DEL TURNO
+-------------------------------------------------------------------------------
+1) Inicio de turno (cada 10 ticks): cobrar 2 (1.6 si es flagelado);
+   morir si queda a cero;
+   encolar los cromosomas con objetivo y repartir la cola entre los ticks.
+2) Cada tick: cada bacteria ejecuta sus acciones del tick (una o varias).
+   - El movimiento envuelve los bordes; no comprueba ocupacion.
+   - TURN_TO / TURN_AWAY vuelven a buscar el objetivo EN EL MOMENTO de
+     ejecutar (decision tomada, ver 10; el borrador pedia snapshot del
+     turno y ejecucion a ciegas y no se implemento).
+   - EAT y ATTACK leen el estado del momento, no del inicio del turno.
+   - SPLIT cobra 5 por el intento y 175 por la division en su tick; el
+     hijo (180) entra en la lista y no tiene cola hasta el inicio del
+     turno siguiente, asi que no actua hasta ese turno.
+   - El intento de SPLIT paga sus 5 aunque no salga el hijo, salvo que
+     no haya energia ni para intentarlo (> 180, sin reserva). El
+     ATTACK de un herbivoro se omite sin coste, y el de un carnivoro sin
+     victima valida (solo carnivoras alrededor) tampoco paga; el resto de
+     acciones paga siempre, incluso si no encuentra objetivo.
+3) Muerte: la bacteria se retira de la lista y del indice al iterar su
+   tick (o al cobrar el turno) y deja carne donde estaba anclada.
+
+
+8. ENVEJECIMIENTO
+-------------------------------------------------------------------------------
+No implementado. MAX_AGE, basal creciente con la edad y vigor v2 quedan
+  como experimentos del borrador. Toda muerte deja carne, asi que el
+  nicho carronero existe sin envejecimiento.
+
+
+9. METRICAS Y EXPERIMENTOS
+-------------------------------------------------------------------------------
+Implementado: contadores en la ventana, actualizados cada fotograma.
+  Bacterias: total, amarillas, verdes, azules (por afinidad dominante,
+  desempate amarillo > verde > azul) y carnivoras (c >= 0.35).
+  Plantas: total y por especie. Carne: celdas con carne.
+  Los contadores de plantas y carne se mantienen al cambiar la capa,
+  nunca recorriendo la rejilla.
+HECHO: Simulation recibe el Random inyectado. Headless (java evolution.
+  Headless <semilla> <ticks>) corre el motor sin JavaFX y escribe CSV por
+  stdout cada 1000 ticks: tick,bacterias,amarillas,verdes,azules,
+  carnivores,plantas,carne,nacimientos,media_azul,media_carnivoro,
+  nacidos_azul,nacidos_carnivoro. La misma semilla reproduce la corrida.
+CONTROL OBLIGATORIO (sin seleccion, 200 genomas, emparejamiento al azar),
+  medido con el mixto al 80 %, la tasa al 1 % y sin guarda, 10
+  poblaciones: azul 0.05 -> 0.08 a las 100 generaciones -> 0.12 a las 200
+  -> 0.18 a las 400 -> 0.30 a las 1200; verde 0.48 -> 0.43, 0.41, 0.38,
+  0.38; c 0.09 -> 0.17, 0.22, 0.38, 0.47. Llega a la uniforme hacia la
+  generacion 1200, frente a la 200 del mixto al 80 % con la tasa al 5 % y
+  las 400 del dado uniforme al 1 % original. El azul se pierde de lineas
+  sueltas (27 % de los genomas sin gen azul en la generacion 100, 5 % en
+  la 400) y el quinto uniforme se lo devuelve.
+MEDIDO 2026-12-13 con las cadenas de genes y el dado uniforme al 1 %
+  (semilla 1, 20000 ticks; regla anterior, historica): el azul sube de
+  0.05 a 0.24-0.37 de media, aparece algun especialista puro (afinidad
+  azul 1.0) y los carnivoros puros vuelven a existir (c = 1); la poblacion
+  no se extingue (171-766). La media con la regla vigente (dado mixto al
+  80 %, tasa al 1 % y sin guarda) esta en el parrafo siguiente.
+  La medida anterior (afinidades float con suelo 0.05) daba 0 azules en
+  15000-20000 ticks y ya no aplica.
+HECHO el volcado del genotipo medio y del gradiente reproductivo (Headless
+  escribe tambien nacimientos, media de p_azul y de c de los vivos, y
+  media de los nacidos en la ventana). MEDIDO 2026-12-13, semilla 1, 20000
+  ticks, con la regla vigente (mixto 80 %, 1 % por gen, sin guarda):
+  124781 nacimientos entre ~1100 vivos, o sea ~115 recambios de poblacion.
+  Los vivos acaban con p_azul 0.168 y c 0.50; los nacidos de la ultima
+  ventana, 0.226 de azul frente a 0.168 de los vivos (la reproduccion
+  elige el lado azul) y 0.36 de c frente a 0.50 (los mas carnivoros no se
+  reproducen mas: aguantan vivos, la seleccion va por mortalidad). El
+  control sin seleccion a la generacion 100 esta en 0.08 de azul y 0.17
+  de c, asi que el mundo va 2 veces por encima en azul y 3 en carnivoro a
+  la misma generacion, y en c necesita el dado ~900 generaciones para
+  llegar a 0.50. El mundo oscila (c de 0.12 a 0.78 entre ventanas), asi
+  que una foto de un instante no prueba nada; la comparacion con el
+  control a la misma generacion si. OJO: la generacion no es un contador
+  aparte, es nacimientos / poblacion.
+HECHO las herramientas de estudio de la ventana (2026-12-13):
+- Grafica de puntos en la columna derecha, encima de los contadores: una
+  muestra cada 60 ticks (1 s a 60 ticks/s, tomada por ticks y no por
+  reloj, para que una corrida con semilla repita el dibujo). Ocho series:
+  bacterias amarillas, verdes, azules y carnivoras, y celdas de planta
+  amarilla, verde, azul y carne. Las cuatro de una familia comparten un
+  tope FIJO, que es el alto entero del recuadro: 2.000 bacterias y 80.000
+  celdas. El alto de un punto es valor/tope y el tope no se mueve nunca,
+  asi que un punto ya pintado no cambia de sitio al llegar muestras
+  nuevas; lo que pase del tope se pinta en el borde. Los topes son
+  redondos y un poco por encima de lo que dan corridas largas: medido
+  1.562 bacterias, 64.806 de planta y 37.724 de carne en 30.000 ticks con
+  tres semillas (1.000 y 15.000 recortarian las curvas casi todo el
+  tiempo). El eje horizontal no es el tiempo: cada columna del recuadro
+  es una muestra, la mas antigua a la izquierda; cada columna pinta un
+  punto de 1 px y un segmento de la columna a la anterior, para que un
+  salto entre dos muestras sea una linea y no un hueco (con series
+  ruidosas y una muestra por segundo eso puede llenar una banda: la
+  palanca es muestrear menos o pintar solo el punto). El alto se redondea
+  a pixel entero y el segmento va del centro de un pixel al del siguiente:
+  con coordenadas fraccionarias el canvas pinta una sombra suavizada al
+  lado de cada trazo y las curvas salen peludas. Anillo de tantas muestras
+  como columnas tiene el recuadro (328), o sea los ultimos ~19.700 ticks
+  (5 min y medio de mundo): al llenarse sale la columna mas vieja. Debajo
+  del recuadro, dos filas de checks, uno por serie, para encenderla o
+  apagarla y dejar la columna a las curvas que se comparan; la leyenda da
+  color, nombre, valor actual y tope, y en gris la serie apagada.
+- Con el mundo en pausa, el boton izquierdo marca un cuadrado de 10 x 10
+  celdas que sigue al raton; el boton derecho lo quita, y dar a Start
+  tambien: la columna vuelve a la grafica. Mientras hay cuadrado, la
+  columna derecha muestra en su lugar el detalle de los individuos
+  anclados dentro: lista con id, celda, energia y las cuotas Y/G/B/C, y
+  del elegido, id, padre y madre, celda (columna, fila), energia y
+  direccion, las cuotas, las dos cadenas gene a gene y cada cromosoma con
+  su ristra de acciones en dos letras (TT turn to, TA turn away, AD
+  advance, TR turn right, TL turn left, EA eat, AT attack, SP split) con
+  un glosario al pie del panel. La linea de afinidades efectivas no se
+  escribe: es la cuota por (1 - C), que la linea de cuotas ya dice.
+- Lado del cuadrado: 10 x 10 celdas, decidido por el autor tras probar
+  40 x 40. A la densidad actual (una bacteria cada ~200 celdas) un
+  cuadrado de 100 celdas trae bacteria la mitad de las veces; es una
+  constante (SQUARE_CELLS).
+- Botones Copy y Paste y etiqueta Seed en la barra: WorldRenderer guarda
+  la semilla con la que arranco el mundo (un long de new Random().nextLong()
+  al abrir y al dar a Restart) y se la pasa a new Random(seed). Copy la
+  lleva al portapapeles del sistema y Paste lee un numero del portapapeles
+  y arranca el mundo desde cero con el, corriendo o en pausa como estuviera
+  (igual que Restart). Si el portapapeles no trae un numero, no toca nada y
+  lo avisa por stderr. Mismos 800 x 800 con celda 2 que Headless: verificado
+  con la sonda SeedProbe, semilla 7 a 1000 ticks da los mismos contadores
+  que Headless 7 1000 (1686 bacterias, 963/705/0/18, 37180 plantas y 10224
+  de carne).
+- Los muertos no se guardan: el id del padre se lee, pero no se puede abrir
+  si ya murio. Con los ~30 recambios de poblacion de 20.000 ticks de la
+  regla con coste (~115 sin coste) la vida media va de 200 a 650 ticks,
+  asi que casi siempre estara muerto; guardar los cadaveres costaba
+  decenas de MB por minuto de mundo.
+MEDIDO 2026-12-13 el coste del intento de split (semilla 1, 20000 ticks,
+  sonda AloneProbe sobre la cuota de SPLIT en el cromosoma ALONE):
+    sin coste ...... SPLIT 85 % de los genes de ALONE, 13.63 por
+                     bacteria, cadena media 15.97, 103630 nacimientos.
+    coste 30 ....... SPLIT 39.8 %, 2.96 por bacteria, cadena media 7.43,
+                     37969 nacimientos (-63 %), 1200 bacterias al final
+                     y 47.5 % de ellas solas (antes el 85 %).
+  Siembra: 24 % (0.8 de 3.32 genes). La seleccion triplicaba la cuota y
+  ahora la deja en 1.6 veces: el equilibrio se mueve, no desaparece.
+  Pero el coste no toca solo el rasgo: la reproduccion es la fuente de
+  mutacion y de cadaveres, asi que frena el mundo entero. Medias de las
+  cinco primeras semillas a 20000 ticks (poblacion / nacimientos /
+  carnivoros vivos / c media del ultimo volcado):
+    sin coste .. 506 / 99949 / 124 / 0.19
+    coste 15 ... 627 / 58000 /  78 / 0.11
+    coste 30 ... 841 / 25453 /   5 / 0.05
+  Los nacimientos bajan de forma monotona con el coste y con ellos el
+  nicho carronero (5 carnivoros de media con 30, frente a 124 sin coste).
+  La poblacion no: 350-889 sin coste, 37-934 con 15 y 48-1995 con 30, con
+  desplomes de 37 y de 48 en semillas sueltas, asi que cinco semillas no
+  ordenan 15 frente a 30; solo dicen que la presion existe y que se paga
+  en el mundo entero, no solo en el rasgo.
+  Variante descartada, cobrar el intento ANTES del gate (paga todo gen
+  SPLIT aunque no haya energia para el hijo): el mundo se hunde de 200 a
+  50 bacterias en 1000 ticks y a 7 en 20000, con los nacimientos
+  congelados en 50, porque quien se reproduce paga 30 por cada SPLIT
+  posterior y muere. De ahi que el cobro vaya despues del gate.
+MEDIDO 2026-12-13 el hijo a 180 (intento 15, division 150, gate 210;
+  semilla 1, 20000 ticks): la cuota de SPLIT en ALONE sube del 24 % de
+  siembra al 88 % (5.39 genes de 6.10 de cadena media) y no queda ninguna
+  bacteria sin gen SPLIT. El padre ya no muere (sale con 46), pero el
+  freno al rasgo se ha ido: el padre paga 165 y el hijo nace con 180, o
+  sea 15 netos para el mundo por nacimiento. Con la division a 180 y el
+  intento a 30 el precio era 210 y la cuota se quedaba en el 40 %.
+  Cinco semillas a 20000 ticks: poblacion 653/856/184/745/101 (media
+  508), nacimientos 41002/42581/45252/41669/30657 (media 40232),
+  carnivoros vivos 0/10/0/0/11 (media 4) y c media 0.04.
+MEDIDO 2026-12-13 la regla en vigor (intento 15, division 150, hijo 165,
+  gate 210; semilla 1, 20000 ticks): la cuota de SPLIT en ALONE baja al
+  67 % (3.92 genes de 5.87 de cadena media), entre el 40 % de la regla
+  cara y el 88 % del hijo a 180, y sigue por encima del 24 % de siembra:
+  con un nacimiento que no crea ni destruye energia, el intento sigue
+  saliendo barato frente al hijo que deja. Cinco semillas: poblacion
+  340/1306/451/337/2015 (media 890), nacimientos 48278/46870/51838/33038/
+  76815 (media 51368), carnivoros vivos 193/16/0/0/830 (media 208) y c
+  media 0.19. Frente al hijo a 180, los nacimientos suben de 40232 a
+  51368 y los carnivoros de 4 a 208: devolver los 15 del intento al hijo
+  no cuesta energia al mundo y le devuelve el nicho carronero.
+
+MEDIDO 2026-12-14 el umbral del split, el dado de fision y el carnivoro
+  (5 semillas, 15.000 ticks, ultimo volcado del CSV; la c es la media del
+  gen, con barra o sin ella):
+    regla .................... carnivoros  mundos >= 10  c vivos  nacidos
+    antes: gate 180, hijo 180 ....... 334       2 de 5      0.32    0.27
+    gate 200 con reserva 45 ......... 199       3 de 5      0.18    0.075
+    gate 180 sin reserva, fision 1 %  106       2 de 5      0.10    0.10
+    gate 180 sin reserva, fision 2 %  223       5 de 5      0.29    0.28
+  Las tres primeras reglas dejan carnivoros en 2 o 3 mundos de 5 y el que
+  estalla es cosa de la semilla, asi que la media no las ordena: la mueven
+  uno o dos mundos. El numero que no depende de la barra del 0.35 es la c
+  de los nacidos, y ahi el gate 200 es el unico que la deja por debajo de
+  la de los vivos (0.075 frente a 0.18): con el umbral alto el que se
+  reproduce es el herbivoro y el gen carnivoro se pierde. Quitar la
+  reserva no basto (nacidos 0.10); lo que lo arregla es el dado de fision
+  al 2 %: los cinco mundos acaban con carnivoros (mediana 248, cuatro de
+  cinco por encima de 50), la c de los nacidos vuelve al 0.28 de la regla
+  de antes y los nacimientos suben de 44.102 a 57.529. Por semilla, los
+  dos mundos que estaban muertos con el 1 % (4 y 5) pasan a 330 y 73
+  carnivoros, y el mundo 3 pasa de 1 a 30. El cuello era el dado, no el
+  precio.
+
+MEDIDO 2026-12-14 ATTACK a 5 y el herbivoro lo omite sin coste (5 semillas,
+  15.000 ticks, ultimo volcado): carnivoros media 231, mediana 251, 4 de 5
+  >= 10, 4 de 5 >= 50, c vivos 0.309, nacidos c 0.209, bacterias 664,
+  nacimientos 56.146. Por semilla: 251/104/467/8/326. Regla anterior
+  (ATTACK 15 y el herbivoro lo pagaba): 223, 248, 5 de 5 >= 10, 4 de 5
+  >= 50, c 0.287/0.278, 758, 57.529; por semilla 434/248/30/330/73. El
+  cambio no reordena el mundo en cinco semillas: la semilla 4 se queda
+  casi sin carnivoros (8) y la 3 pasa de 30 a 467.
+  Sonda AttackGeneProbe (semillas 1 y 3, 15.000 ticks): el cromosoma
+  HERBIVORE sigue lleno en 156 de 156 y 369 de 369 herbivoros, con 28 y
+  100 genes ATTACK que ya no les cuestan nada; en carnivoros, 150 de 251
+  (348 genes) y 14 de 467 (15 genes) llevan ATTACK.
+
+MEDIDO 2026-12-14 ATTACK con dano 120 (mismo ataque a 5 y herbivoro que lo
+  omite; 5 semillas, 15.000 ticks): carnivoros media 488, mediana 143, 5
+  de 5 >= 10, 4 de 5 >= 50, c vivos 0.250, nacidos c 0.249, bacterias
+  1.191, nacimientos 59.106. Por semilla: 1760/126/390/143/20. Con dano
+  60: 231, 251, 4 de 5 >= 10, 4 de 5 >= 50, c 0.309/0.209, 664, 56.146;
+  por semilla 251/104/467/8/326. El dano 120 sube la poblacion media de
+  664 a 1.191 y deja la c de los nacidos igual a la de los vivos (0.249
+  frente a 0.250), o sea el gen carnivoro deja de seleccionarse en contra;
+  a cambio la semilla 1 estalla a 1.760 carnivoros de 2.077 bacterias y la
+  5 se queda en 20.
+
+MEDIDO 2026-12-14 cadenas mezcladas al sembrar (Fisher-Yates en plantas y
+  carnivoros). La mezcla consume mas dados, asi que las semillas 1-5 ya
+  no son los mundos de la tabla anterior y no se comparan con ella. 5
+  semillas, 15.000 ticks, ataque 5 y dano 120: carnivoros media 187,
+  mediana 42, 4 de 5 >= 10, 2 de 5 >= 50, c vivos 0.194, nacidos c 0.170,
+  bacterias 686, nacimientos 58.813; por semilla 6/154/42/709/22.
+
+MEDIDO 2026-12-16 el coste de ATTACK (celda 1, 800 x 800; sonda RedProbe,
+  rojo puro = 3 o mas genes ATTACK en el cromosoma HERBIVORE; red/bac es
+  la media de rojo puro sobre bacterias vivas, muestreada cada 5.000 ticks
+  desde el tick 20.000):
+  8 semillas (1-8) a 40.000 ticks: base 5 -> red/bac 19 %, carnivoros
+    44 %; coste 15 -> 6 % (solo 1-4); coste 20 -> 8 %; coste 25 -> 3 %;
+    coste 30 -> 4 % (solo 1-4); coste 40 -> 0.5 %; dano 60 -> 19 % (solo
+    1-4, contra 26 % de base en esas cuatro).
+  semilla 3480582760647070482 a 120.000 ticks: base 5 -> red/bac 38 % de
+    media (max 65 %), carnivoros 62 %; al final 1.688 rojo puro de 2.877,
+    o sea 9 de cada 10 carnivoros son rojo puro; coste 15 -> 17 % de media
+    (max 46 %); coste 20 -> 6 % (max 18 %); coste 25 -> 10 % (max 20 %),
+    al final 299 rojo puro de 2.891 y 1.422 carnivoros.
+  Lectura: el dano no es la palanca (a 60 los genes ATTACK siguen
+  seleccionados, 19 % rojo puro); lo es el precio por accion, porque cada
+  gen ATTACK paga su coste cada turno que hay un herbivoro cerca y un
+  ataque de 5 mata para una carne de ~125 de energia. A 40 el gen se
+  selecciona EN CONTRA y desaparece (0.5 %, sin cazadores); a 25 el cazador
+  sigue pagando y queda minoria (3 % en 8 semillas, 10 % en la larga), con
+  los carroneros marrones llevando la carne. A 15 la semilla larga aun
+  promedia 17 % y llega al 46 %. El autor bajo el coste a 10 el mismo
+  2026-12-16, entre el 5 que dejo a los rojos tomar el mundo y el 25 de
+  esa pasada.
+
+MEDIDO 2026-12-16 la carne baja a 1.2 (MEAT_WORTH = 1.2f, antes 1.4f;
+  decidido por el autor como palanca para bajar la energia de la carne):
+  una celda de 128 de vida da round(128 x 1.2) = 154 de energia (antes
+  round(128 x 1.4) = 179), asi que un cadaver de herbivoro con c = 0.05
+  (4 celdas de 121) pasa de 676 a 580 con un carnivoro puro comiendolo, y
+  la celda de un carnivoro a medias (c = 0.5, 64) pasa de 90 a 77. La vida
+  del cadaver no cambia: sigue siendo round(127.5 x (1 - c)) por celda y
+  4 o 1 celdas segun c < 0.35.
+
+Regla vigente de la deriva: tasa 1 % por gen y AFFINITY_PERCENT 80, o sea
+  producto 0.2 %; el control sin seleccion llega a la uniforme hacia la
+  generacion 1200 (ver arriba). No hay otro cambio decidido.
+
+
+10. DECISIONES TOMADAS DESDE EL BORRADOR
+-------------------------------------------------------------------------------
+- Rejilla del modelo y framebuffer fusionados en CellGrid.
+- Energia 0..255 acoplada al fade (float desde el 2026-12-15); el
+  excedente al comer se pierde.
+- Plantas por automata celular con vida, ventana adulta (50..199) y
+  probabilidad de nacimiento proporcional a la vida del padre, en vez de
+  parches gaussianos con regen fija.
+- Carne proporcional a (1 - c) del muerto, en 1 o 4 celdas, en vez de
+  15 + 0.5 x E. La carne no bloquea el renacer de la planta: planta y
+  carne son capas independientes y pueden coexistir en la misma celda (lo
+  implementado prevalece sobre el borrador, que pedia un solo slot).
+  MEAT_WORTH = 1.2 desde el 2026-12-16 (1.4 antes): una celda de 128 de
+  vida da 154 de energia en vez de 179; la vida del cadaver no cambia.
+- Costes de accion fijos enteros; sin kappa por gen ni descuento por e.
+- Solo p y c en v1; d y e aplazados.
+- Reproduccion: split sexual con vecino + fision asexual al 2 % sin el,
+  con el mismo codigo de recombinacion (ella misma como ambos padres).
+  La conjugacion como accion del borrador queda sustituida por la fision.
+- SPLIT = 175 con CHILD_ENERGY = 180, o sea la division mas el intento: un
+  nacimiento no crea ni destruye energia y lo pagado por el intento acaba
+  en el hijo. Se llego por pasos: hijo 180 y SPLIT 180 dejaba al padre con
+  1 de energia (moria en el cobro siguiente); hijo 180 y SPLIT 150 le
+  dejaba 46 pero devolvia 15 netos al mundo por nacimiento; el autor fue
+  bajando el intento (15, 8, 5) y el hijo con el (165, 158, 155) y luego
+  subio la division a 175 para volver al umbral de 180.
+- Sin reserva (SPLIT_RESERVE se quito el 2026-12-14): el gate es el
+  precio, energia > 180, con 5 de intento y 175 de division. El padre que
+  se divide con lo justo sale con 1 y muere en el turno siguiente; es
+  decision del autor. El intento fallido paga los 5, pero solo si habia
+  energia para intentarlo. OJO: con el hijo igual al precio del split la
+  energia no frena el rasgo por si sola (67 % de la cadena ALONE con el
+  hijo a 165, ver 9); con la division a 180 y el intento a 30 quedaba en
+  el 40 %.
+- TURN_TO rebusca al ejecutar; EAT y ATTACK leen el estado del momento.
+- ATTACK solo lo ejecuta quien cuenta como carnivoro (umbral 0.35): el
+  herbivoro lo omite sin efecto ni coste para que el gen no le penalice;
+  las carnivoras se saltan sin dado y, si no hay victima valida, la accion
+  no paga. No se matan entre ellas. Coste 10 desde el 2026-12-16 (25 unas
+  horas el mismo dia, 5 desde el 2026-12-14, 15 antes).
+- Sin comprobacion de ocupacion al mover o nacer.
+- 200 bacterias semilla a energia llena, 800 x 800 con celda 2.
+- Al sembrar, la cadena de plantas lleva un solo gen azul de 20 (azul
+  0.05) y la de carnivoro un solo gen C de 11 (c 0.09): el arranque no
+  tiene ninguna linea adaptada al azul. Las dos cadenas se mezclan
+  despues (Fisher-Yates con el random del mundo) porque el cruce es
+  posicional: sin mezclar, el azul y la C quedarian siempre en el ultimo
+  hueco, un locus fijo.
+- Herencia unificada: afinidades y carnivoro son cadenas de genes con el
+  mismo mecanismo que los cromosomas (dominante sorteado, dado 70/20/5/5
+  por posicion y 1 % por gen de cambiar de simbolo) y el valor del rasgo
+  es la cuota de cada simbolo. Nada se hereda como float.
+- Alfabeto por contexto (Genome.Alphabet para las cadenas), y dentro de
+  los cromosomas una lista de acciones por estimulo (Stimulus.getActions),
+  una para cada uno: SPLIT solo aparece
+  en BACTERIUM (el split con pareja) y en ALONE (la fision, que es el
+  split sin pareja); ATTACK solo en HERBIVORE, porque un ataque deja en
+  paz a los carnivoros; EAT en las cinco comidas (PLANT, YELLOW, GREEN,
+  BLUE, MEAT); TURN_TO/TURN_AWAY con todo lo que tiene objetivo, menos
+  NONE y ALONE, que no lo tienen; y el movimiento (ADVANCE, TURN_LEFT,
+  TURN_RIGHT) en todas. Un cromosoma nace y muta solo dentro de la lista
+  de su estimulo, asi que sin un gen SPLIT en BACTERIUM ni en ALONE no
+  hay reproduccion posible: un genoma sembrado al que no le toca ninguno
+  de esos dos sentidos con cadena (1 de 6) nace esteril, no tiene
+  descendencia y por tanto ninguna mutacion que lo rescate. Si el gen SPLIT
+  se pierde en una linea que si se reproduce, un cromosoma vacio puede
+  devolverlo al 1 % por nacimiento. Y/G/B para la cadena de plantas y H/C
+  para la de carnivoro.
+- Todos los cromosomas existen siempre: el genoma tiene los diez (5 de los
+  9 sentidos con cadena al sembrar, el resto vacios) y ninguna mezcla los
+  borra. Antes un cromosoma se perdia para siempre al nacer sin el, de modo
+  que un rasgo que una linea no tenia no podia aparecerle nunca; ahora el
+  cromosoma vacio es el sitio donde nace el gen (BIRTH_PERCENT = 1 %).
+  El inspector lista los diez y escribe un guion en los vacios.
+- Sin minimo de un gen por simbolo y sin guarda en el dado (se probaron
+  los dos y se quitaron): cualquier dado puede dejar una cadena sin un
+  simbolo, y el quinto uniforme de la mutacion puede devolverlo.
+- Dado de la mutacion mixto al 80 % y 1 % por gen: cuatro quintos del peso
+  siguiendo la cuota de la cadena y el quinto restante a partes iguales
+  (AFFINITY_PERCENT), en vez del sorteo uniforme.
+- Umbral de carnivoro en 0.35 (0.5, luego 0.4): decide el tipo, el lado del
+  cadaver y a quien deja intacto un ataque.
+- Flagelo (2026-12-15): bit calculado al nacer con genes ADVANCE >= 15;
+  el flagelado paga x 0.8 en ADVANCE y metabolismo y cobra x 0.8 al comer.
+  El sprite animado del flagelo depende del mismo bit. Valores en prueba.
+- Color de la bacteria (2026-12-14): herbivoros por mezcla de afinidades;
+  carnivoros marron rojizo (SADDLEBROWN) sin genes ATTACK, rojo puro (RED)
+  con 3 o mas, interpolados con 1 o 2, y los tres canales multiplicados
+  por c; solo cuentan los cromosomas cuyo alfabeto admite ATTACK
+  (HERBIVORE).
+- Radio de ALONE igual que INFLUENCE (2), como el resto de estimulos.
+- Random inyectado en Simulation; Palette a fichero propio (RGB) y
+  BYTES_PER_PIXEL en CellGrid: el motor queda sin dependencia de JavaFX.
+- Runner Headless para simulaciones de motor puro con CSV por stdout.
+- Id autoincremental por criatura y dos ids de parentesco en el organismo
+  (padre y madre): el que se divide y su pareja; en la fision los dos son
+  el mismo; 0 en las sembradas. Sin archivo de muertos.
+- Grafica de puntos con una columna del recuadro por muestra, ocho series
+  (las cuatro bacterias y las cuatro de planta y carne) con tope fijo por
+  familia que no se mueve (2.000 y 80.000), muestreo cada 1 s de mundo,
+  carnivoro en rojo y un check por serie para encenderla o apagarla. El
+  eje X es el numero de muestra, no el tick.
+- Cuadrado de inspeccion de 10 x 10 celdas que sustituye a la grafica
+  mientras esta marcado, en vez de una ventana aparte; Start lo quita.
+- Detalle del genoma en dos letras por accion y glosario al pie, en vez
+  de los nombres enteros: ocho acciones no caben en una linea de 340 px.
+- Semilla guardada en WorldRenderer y botones Copy y Paste en la barra:
+  el mundo de la ventana es reproducible con la misma semilla que Headless.
+
+
+11. DECISIONES ABIERTAS
+-------------------------------------------------------------------------------
+Lo ya decidido e implementado no se repite aqui: esta en las secciones 1 a 10.
+Solo quedan abiertos los experimentos de v2 y una calibracion opcional.
+- v2 del borrador: defensa d y resistencia e, kappa por gen, envejecimiento,
+  vigor, disomia, conjugacion como accion y permutacion de loci.
+- Radio de ALONE mayor que INFLUENCE (2): no decidido; hoy usa el mismo 2.
+- Peso del mixto (AFFINITY_PERCENT) y tasa de mutacion: regla vigente 1 %
+  por gen con A = 80 (producto 0.2 %, control a la uniforme hacia la
+  generacion 1200). Solo se cambiaria si se quiere otra velocidad de deriva.
+- Coeficientes definitivos tras un torneo de calibracion, si se hace, y
+  valores definitivos del flagelo (hoy 0.8 en los tres factores, medido
+  como presion selectiva a favor de mas flagelados).
+- Marcar el cuadrado de inspeccion con el mundo corriendo: hoy solo se
+  marca en pausa (SQUARE_CELLS = 10, decidido).

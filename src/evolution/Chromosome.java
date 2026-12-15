@@ -3,6 +3,9 @@ package evolution;
 import java.util.Arrays;
 import java.util.Random;
 
+import evolution.Genome.Action;
+import evolution.Genome.Stimulus;
+
 /**
  * One chromosome: the stimulus it watches and the run of actions it queues when that stimulus
  * holds at the start of a turn. Its genes are drawn from the alphabet of a chromosome of its
@@ -37,7 +40,7 @@ final class Chromosome {
 
     /** One chromosome of a genome born at random: a random run of random actions of its stimulus. */
     static Chromosome random(Stimulus stimulus, Random random) {
-        Action[] all = Alphabet.actions(stimulus);
+        Action[] all = stimulus.getActions();
         Action[] genes = new Action[MIN_GENES + random.nextInt(MAX_GENES - MIN_GENES + 1)];
         for (int i = 0; i < genes.length; i++) {
             genes[i] = all[random.nextInt(all.length)];
@@ -95,7 +98,7 @@ final class Chromosome {
         if (genes == 0) {
             return new Chromosome(one.stimulus, born(one.stimulus, random));
         }
-        Action[] all = Alphabet.actions(one.stimulus);
+        Action[] all = one.stimulus.getActions();
         for (int i = 0; i < genes; i++) {
             if (random.nextInt(100) < MUTATION_PERCENT) {
                 mix[i] = all[random.nextInt(all.length)];
@@ -113,7 +116,7 @@ final class Chromosome {
         if (random.nextInt(100) >= BIRTH_PERCENT) {
             return EMPTY;
         }
-        Action[] all = Alphabet.actions(stimulus);
+        Action[] all = stimulus.getActions();
         return new Action[] {all[random.nextInt(all.length)]};
     }
 

@@ -3,6 +3,8 @@ package evolution;
 import java.util.List;
 import java.util.Locale;
 
+import evolution.Genome.Action;
+
 import javafx.geometry.Insets;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
@@ -94,7 +96,7 @@ final class Inspector extends VBox {
     private static String line(Organism organism) {
         Genome genome = organism.getGenome();
         return "#" + organism.getId() + " cell " + organism.getX() + "," + organism.getY()
-                + "  E" + organism.getEnergy()
+                + "  E" + Math.round(organism.getEnergy())
                 + "  Y" + whole(genome.share(CellGrid.YELLOW))
                 + " G" + whole(genome.share(CellGrid.GREEN))
                 + " B" + whole(genome.share(CellGrid.BLUE))
@@ -118,7 +120,7 @@ final class Inspector extends VBox {
         text.append("id ").append(organism.getId())
                 .append("  par ").append(organism.getFather()).append('/').append(organism.getMother())
                 .append("  cell ").append(organism.getX()).append(',').append(organism.getY())
-                .append("  E").append(organism.getEnergy())
+                .append("  E").append(Math.round(organism.getEnergy()))
                 .append(' ').append(organism.getDirection()).append('\n');
         text.append("genes Y").append(whole(genome.share(CellGrid.YELLOW)))
                 .append(" G").append(whole(genome.share(CellGrid.GREEN)))
@@ -132,7 +134,7 @@ final class Inspector extends VBox {
                 text.append(" -");
             }
             for (int gene = 0; gene < chromosome.size(); gene++) {
-                text.append(' ').append(code(chromosome.get(gene)));
+                text.append(' ').append(chromosome.get(gene).getCode());
             }
             text.append('\n');
         }
@@ -144,27 +146,13 @@ final class Inspector extends VBox {
         Action[] actions = Action.values();
         StringBuilder text = new StringBuilder();
         for (int action = 0; action < actions.length; action += 2) {
-            text.append(pad(code(actions[action]) + " " + spoken(actions[action]),
+            text.append(pad(actions[action].getCode() + " " + spoken(actions[action]),
                     GLOSSARY_WIDTH));
-            text.append(code(actions[action + 1])).append(' ')
+            text.append(actions[action + 1].getCode()).append(' ')
                     .append(spoken(actions[action + 1])).append('\n');
         }
         text.setLength(text.length() - 1);
         return text.toString();
-    }
-
-    /** The two letters an action is written with in the detail. */
-    private static String code(Action action) {
-        return switch (action) {
-            case TURN_TO -> "TT";
-            case TURN_AWAY -> "TA";
-            case ADVANCE -> "AD";
-            case TURN_RIGHT -> "TR";
-            case TURN_LEFT -> "TL";
-            case EAT -> "EA";
-            case ATTACK -> "AT";
-            case SPLIT -> "SP";
-        };
     }
 
     /** The name of an action as the glossary reads it. */
@@ -183,13 +171,13 @@ final class Inspector extends VBox {
 
     /** The letter a gene of a chain paints, which is its symbol and not its palette index. */
     private static char letter(byte gene) {
-        if (gene == Alphabet.YELLOW) {
+        if (gene == Genome.Alphabet.YELLOW) {
             return 'Y';
         }
-        if (gene == Alphabet.GREEN) {
+        if (gene == Genome.Alphabet.GREEN) {
             return 'G';
         }
-        return gene == Alphabet.BLUE ? 'B' : gene == Alphabet.CARNIVORE ? 'C' : 'H';
+        return gene == Genome.Alphabet.BLUE ? 'B' : gene == Genome.Alphabet.CARNIVORE ? 'C' : 'H';
     }
 
     /** A share of one, in whole per cent. */

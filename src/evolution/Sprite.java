@@ -7,9 +7,10 @@ import java.util.Map;
  * A picture the world can draw: one or more frames, each frame a grid of intensities that says
  * which cells the picture covers and how strongly.
  *
- * <p>It carries no state of its own beyond which frame paints each heading: where it is, which
- * way it faces and how faded it is belong to the {@link Organism} that uses it. One instance
- * therefore serves every organism that looks the same, and thousands of them cost nothing.
+ * <p>Its only state is which frame of the animation is current: where it is, which way it faces
+ * and how faded it is belong to the {@link Organism} that uses it. A still picture is shared by
+ * every organism that looks the same; an animation gets one instance per organism so that each
+ * one advances its own frame.
  */
 final class Sprite {
 
@@ -23,22 +24,35 @@ final class Sprite {
     private final Map<Organism.Direction, Integer> framesForDirection =
             new EnumMap<>(Organism.Direction.class);
 
+    /** Frames each direction has: one for a still picture, four for the flagellum. */
+    private final int framesPerDirection;
+
+    /** Frame of the animation painted among the ones of its direction, moving circularly. */
+    private int currentFrame;
+
     /** @param frames intensities of the picture, indexed frame, x, y */
     Sprite(int[][][] frames) {
         this.frames = frames;
+        this.framesPerDirection = Math.max(1,
+                frames.length / Organism.Direction.values().length);
         for (Organism.Direction direction : Organism.Direction.values()) {
             framesForDirection.put(direction, 0);
         }
     }
 
-    /** Associates a frame to a direction; {@link #frameOf} answers it from then on. */
+    /** Moves the animation to its next frame, going back to the first after the last one. */
+    void nextFrame() {
+        currentFrame = (currentFrame + 1) % framesPerDirection;
+    }
+
+    /** Associates the first frame of a direction; {@link #frameOf} answers it from then on. */
     void setFrameForDirection(Organism.Direction direction, int frame) {
         framesForDirection.put(direction, frame);
     }
 
-    /** Frame that paints the given direction. */
+    /** Frame that paints the given direction, with the current frame of the animation. */
     int frameOf(Organism.Direction direction) {
-        return framesForDirection.get(direction);
+        return framesForDirection.get(direction) + currentFrame;
     }
 
     int getWidth() {

@@ -3,6 +3,9 @@ package evolution;
 import java.util.ArrayList;
 import java.util.List;
 
+import evolution.Genome.Action;
+import evolution.Genome.Stimulus;
+
 /**
  * One bacterium: where it is, which way it faces, how much energy it has left, the genome it acts
  * with and the picture that draws it. The picture is shared with every bacterium that looks the
@@ -12,6 +15,8 @@ final class Organism {
 
     /** Attack genes a carnivore needs to come out pure red: each gene of attack makes it redder. */
     private static final int ATTACK_GENES_TO_RED = 3;
+    /** Advance genes a genome needs to carry a flagellum: fewer than this and it has none. */
+    private static final int FLAGELLUM_ADVANCES = 15;
 
     /** The eight ways an organism can face, listed clockwise from north. */
     enum Direction {
@@ -76,6 +81,13 @@ final class Organism {
 
     /** Picture that draws it, the same instance for every bacterium of its kind. */
     private final Sprite sprite;
+    /** Whether its genome carries a flagellum, decided when it is born from its advance genes. */
+    private final boolean flagellated;
+    /**
+     * Animated picture that trails behind it, one instance per bacterium to advance its frame, or
+     * null when it is not flagellated.
+     */
+    private final Sprite animation;
 
     /** Number the world gave it when it was born: every bacterium has its own, from one up. */
     private final long id;
@@ -105,7 +117,7 @@ final class Organism {
      * Energy left, from 0 to {@link CellGrid#MAX_INTENSITY}. It is the fade of the picture: the
      * frames are never rewritten for it, only the share of their intensities that gets painted.
      */
-    private int energy = CellGrid.MAX_INTENSITY;
+    private float energy = CellGrid.MAX_INTENSITY;
 
     /** Actions the turn still has to run, in the order their chromosomes were read. */
     private final List<Step> steps = new ArrayList<>();
@@ -117,8 +129,10 @@ final class Organism {
      */
     private int actionsPerTick = 1;
 
-    Organism(Sprite sprite, Genome genome, long id, long father, long mother) {
+    Organism(Sprite sprite, Sprite animation, Genome genome, long id, long father, long mother) {
         this.sprite = sprite;
+        this.flagellated = genes(genome, Action.ADVANCE) >= FLAGELLUM_ADVANCES;
+        this.animation = flagellated ? animation : null;
         this.genome = genome;
         this.id = id;
         this.father = father;
@@ -137,17 +151,7 @@ final class Organism {
      */
     private static byte[] color(Genome genome) {
         if (genome.getCarnivore() >= Simulation.CARNIVORE_SHARE) {
-            int attacks = 0;
-            for (Chromosome chromosome : genome.chromosomes()) {
-                if (!allowed(chromosome.getStimulus(), Action.ATTACK)) {
-                    continue;               // that chromosome cannot carry an attack gene
-                }
-                for (int gene = 0; gene < chromosome.size(); gene++) {
-                    if (chromosome.get(gene) == Action.ATTACK) {
-                        attacks++;
-                    }
-                }
-            }
+            int attacks = genes(genome, Action.ATTACK);
             float redness = Math.min(1f, attacks / (float) ATTACK_GENES_TO_RED);
             float brightness = genome.getCarnivore();
             byte[] brown = Palette.SADDLEBROWN.getBytes();
@@ -173,7 +177,7 @@ final class Organism {
 
     /** Answers whether an action belongs to the alphabet of a chromosome of one stimulus. */
     private static boolean allowed(Stimulus stimulus, Action action) {
-        for (Action candidate : Alphabet.actions(stimulus)) {
+        for (Action candidate : stimulus.getActions()) {
             if (candidate == action) {
                 return true;
             }
@@ -181,8 +185,34 @@ final class Organism {
         return false;
     }
 
+    /** Number of genes of one action the genome carries, only in the chromosomes that allow it. */
+    private static int genes(Genome genome, Action action) {
+        int count = 0;
+        for (Chromosome chromosome : genome.chromosomes()) {
+            if (!allowed(chromosome.getStimulus(), action)) {
+                continue;               // that chromosome cannot carry a gene of this action
+            }
+            for (int gene = 0; gene < chromosome.size(); gene++) {
+                if (chromosome.get(gene) == action) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
     Sprite getSprite() {
         return sprite;
+    }
+
+    /** Whether the bacterium was born with a flagellum. */
+    boolean isFlagellated() {
+        return flagellated;
+    }
+
+    /** Animated picture that trails behind the bacterium, or null when it has no flagellum. */
+    Sprite getAnimation() {
+        return animation;
     }
 
     /** Number the world gave it when it was born: the one the inspector shows and follows. */
@@ -244,12 +274,12 @@ final class Organism {
     }
 
     /** Energy left, from 0 to {@link CellGrid#MAX_INTENSITY}. */
-    int getEnergy() {
+    float getEnergy() {
         return energy;
     }
 
     /** Sets the energy, kept between nothing and {@link CellGrid#MAX_INTENSITY}. */
-    void setEnergy(int energy) {
+    void setEnergy(float energy) {
         this.energy = Math.max(0, Math.min(CellGrid.MAX_INTENSITY, energy));
     }
 

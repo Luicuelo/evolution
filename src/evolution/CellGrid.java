@@ -446,22 +446,49 @@ final class CellGrid {
     }
 
     /**
-     * Writes the colour and the intensity of one organism over the cells its square covers, over the
-     * edges of the closed world as well: the part of a frame that falls past the right edge is
-     * painted on the left one, and the part past the bottom edge on the top one, so a bacterium
-     * ends up whole however close to an edge it lies. The cells under the outline fade with the
-     * energy; the outline itself keeps all its intensity while there is
+     * Writes one organism: its animated picture first, trailing behind the way it faces and
+     * moved on to its next frame, and its body on top of it.
+     */
+    private void stamp(Organism organism) {
+        stampAnimation(organism);
+        Sprite sprite = organism.getSprite();
+        stamp(sprite, sprite.frameOf(organism.getDirection()), organism.left(), organism.top(),
+                organism.getColor(), organism.getEnergy());
+    }
+
+    /**
+     * Stamps the animated sprite behind the body: its frame is centred one body and one frame
+     * along the opposite of the direction, so the flagellum starts at the rear edge of the
+     * body, and then the frame of the animation moves on. An organism with no flagellum has no
+     * animation and nothing is stamped.
+     */
+    private void stampAnimation(Organism organism) {
+        Sprite animation = organism.getAnimation();
+        if (animation == null) {
+            return;
+        }
+        Organism.Direction behind = organism.getDirection().opposite();
+        int reach = organism.getSprite().getWidth() / 2 + animation.getWidth() / 2 - 1;
+        double length = Math.hypot(behind.dx(), behind.dy());
+        int x = (int) Math.round(organism.getX() + behind.dx() * reach / length);
+        int y = (int) Math.round(organism.getY() + behind.dy() * reach / length);
+        stamp(animation, animation.frameOf(organism.getDirection()),
+                x - animation.getWidth() / 2, y - animation.getHeight() / 2,
+                organism.getColor(), organism.getEnergy());
+        animation.nextFrame();
+    }
+
+    /**
+     * Writes the colour and the intensity of one frame of a sprite over the cells its square
+     * covers, over the edges of the closed world as well: the part of a frame that falls past the
+     * right edge is painted on the left one, and the part past the bottom edge on the top one, so
+     * a bacterium ends up whole however close to an edge it lies. The cells under the outline fade
+     * with the energy; the outline itself keeps all its intensity while there is
      * {@link #SOLID_FADE} energy or more, and fades as well under that, down to nothing at none, so
      * a bacterium that starves dims out instead of vanishing in one tick.
      */
-    private void stamp(Organism organism) {
-        Sprite sprite = organism.getSprite();
-        int frame = sprite.frameOf(organism.getDirection());
-        int left = organism.left();
-        int top = organism.top();
-        byte[] color = organism.getColor();
-        int energy = organism.getEnergy();
-        double fade = energy / (double) MAX_INTENSITY;
+    private void stamp(Sprite sprite, int frame, int left, int top, byte[] color, float energy) {
+        double fade = energy / MAX_INTENSITY;
         double solid = Math.min(1, energy / (double) SOLID_FADE);
         for (int row = 0; row < sprite.getHeight(); row++) {
             int cellY = wrap(top + row, rows());
