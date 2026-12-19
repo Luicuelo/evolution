@@ -5,18 +5,17 @@ import java.util.Map;
 import javafx.animation.AnimationTimer;
 import javafx.application.Application;
 import javafx.geometry.Insets;
-import javafx.geometry.Orientation;
 import javafx.scene.Scene;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
-import javafx.scene.control.Separator;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.input.MouseButton;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
@@ -43,6 +42,7 @@ public class Evolution extends Application {
     private GraphicsContext worldGraphics;
     private Chart chart;
     private Inspector inspector;
+    private Averages averages;
     private AnimationTimer animationTimer;
     private int ticksSincePaint;
     private int cellSize;
@@ -57,16 +57,6 @@ public class Evolution extends Application {
     private Button pasteButton;
     private Label seedLabel;
     private Label iterationLabel;
-    private Label populationLabel;
-    private Label yellowLabel;
-    private Label greenLabel;
-    private Label blueLabel;
-    private Label carnivoreLabel;
-    private Label plantsLabel;
-    private Label plantYellowLabel;
-    private Label plantGreenLabel;
-    private Label plantBlueLabel;
-    private Label meatLabel;
     private long iterations;
     private boolean running;
 
@@ -118,24 +108,11 @@ public class Evolution extends Application {
         copyButton.setOnAction(event -> copySeed());
         pasteButton.setOnAction(event -> pasteSeed());
 
-        populationLabel = new Label();
-        yellowLabel = new Label();
-        greenLabel = new Label();
-        blueLabel = new Label();
-        carnivoreLabel = new Label();
-        plantsLabel = new Label();
-        plantYellowLabel = new Label();
-        plantGreenLabel = new Label();
-        plantBlueLabel = new Label();
-        meatLabel = new Label();
-        VBox counters = new VBox(4, populationLabel, yellowLabel, greenLabel, blueLabel,
-                carnivoreLabel, new Separator(Orientation.HORIZONTAL),
-                plantsLabel, plantYellowLabel, plantGreenLabel, plantBlueLabel,
-                new Separator(Orientation.HORIZONTAL), meatLabel);
-        counters.setPadding(new Insets(4, 8, 4, 8));
-        counters.setMinWidth(150);
-        // The tool of the moment sits over the counters: the plot, or the detail of the square.
-        VBox side = new VBox(tools, counters);
+        averages = new Averages();
+        averages.setOnKind(this::updateAverages);
+        // The tool of the moment sits over the mean genome: the plot, or the detail of the square.
+        VBox side = new VBox(tools, averages);
+        VBox.setVgrow(averages, Priority.ALWAYS);
 
         HBox toolbar = new HBox(6, startButton, pauseButton, iterationButton, restartButton,
                 copyButton, pasteButton, seedLabel, iterationLabel);
@@ -164,7 +141,7 @@ public class Evolution extends Application {
                         ticksSincePaint = 0;      // at most one picture per pulse
                         paintWorld();
                         iterationLabel.setText("Iteration: " + iterations);
-                        updateCounters();
+                        updateAverages();
                     }
                 } catch (RuntimeException exception) {
                     pauseAnimation();
@@ -173,7 +150,7 @@ public class Evolution extends Application {
             }
         };
         updateControls();
-        updateCounters();
+        updateAverages();
         seedLabel.setText("Seed: " + renderer.getSeed());
         sample();
         stage.setTitle("Evolution");
@@ -221,7 +198,7 @@ public class Evolution extends Application {
         paintWorld();
         sample();
         iterationLabel.setText("Iteration: " + iterations);
-        updateCounters();
+        updateAverages();
     }
 
     /** Starts the world over from the beginning, running or paused as it was, with a new seed. */
@@ -245,7 +222,7 @@ public class Evolution extends Application {
         seedLabel.setText("Seed: " + renderer.getSeed());
         sample();
         updateControls();
-        updateCounters();
+        updateAverages();
         if (running) {
             startAnimation();
         }
@@ -289,14 +266,17 @@ public class Evolution extends Application {
 
     /**
      * Reads one sample of the chart, one every {@link #TICKS_PER_SAMPLE} ticks: the living bacteria
-     * of each plant species and the carnivores, and the cells of plant of each species and of meat.
+     * of each plant species, the scavengers, the herbivores and the predators, and the cells of
+     * plant of each species and of meat.
      */
     private void sample() {
         if (iterations % TICKS_PER_SAMPLE != 0) {
             return;
         }
         int[] census = renderer.census();
-        chart.record(census[0], census[1], census[2], census[3],
+        int scavengers = census[3] - census[5];
+        chart.record(census[0], census[1], census[2], scavengers,
+                census[0] + census[1] + census[2], census[5],
                 renderer.plants(CellGrid.YELLOW), renderer.plants(CellGrid.GREEN),
                 renderer.plants(CellGrid.BLUE), renderer.meatCells());
         if (chart.isVisible()) {
@@ -332,21 +312,21 @@ public class Evolution extends Application {
         paintWorld();
     }
 
-    private void updateCounters() {
+    /**
+     * Writes the mean genome of the kind picked in the panel: the sums of genes of the living
+     * bacteria of that kind, which the simulation keeps as they are born and die, and how many of
+     * them there are — the three plants for a herbivore, the carnivores below the attack genes of a
+     * predator for a scavenger, and the predators.
+     */
+    private void updateAverages() {
         int[] census = renderer.census();
-        populationLabel.setText("Bacteria: " + census[4]);
-        yellowLabel.setText("  Yellow: " + census[0]);
-        greenLabel.setText("  Green: " + census[1]);
-        blueLabel.setText("  Blue: " + census[2]);
-        carnivoreLabel.setText("  Carnivores: " + census[3]);
-        int yellow = renderer.plants(CellGrid.YELLOW);
-        int green = renderer.plants(CellGrid.GREEN);
-        int blue = renderer.plants(CellGrid.BLUE);
-        plantsLabel.setText("Plants: " + (yellow + green + blue));
-        plantYellowLabel.setText("  Yellow: " + yellow);
-        plantGreenLabel.setText("  Green: " + green);
-        plantBlueLabel.setText("  Blue: " + blue);
-        meatLabel.setText("Meat: " + renderer.meatCells());
+        Simulation.Kind kind = averages.kind();
+        int bacteria = switch (kind) {
+            case HERBIVORE -> census[0] + census[1] + census[2];
+            case SCAVENGER -> census[3] - census[5];
+            case PREDATOR -> census[5];
+        };
+        averages.show(renderer.genes(kind), bacteria);
     }
 
     private void updateControls() {

@@ -23,7 +23,7 @@ final class Genome {
     /** Stimuli a genome is born able to see: a chromosome for a few of them is sorted out. */
     private static final Stimulus[] SENSES = {
             Stimulus.PLANT, Stimulus.YELLOW, Stimulus.GREEN, Stimulus.BLUE, Stimulus.MEAT,
-            Stimulus.BACTERIUM, Stimulus.HERBIVORE, Stimulus.CARNIVORE, Stimulus.ALONE};
+            Stimulus.BACTERIUM, Stimulus.HERBIVORE, Stimulus.PREDATOR, Stimulus.ALONE};
     /** Chromosomes of the senses a genome is born with, out of {@link #SENSES}. */
     private static final int CHROMOSOMES = 5;
     /** Chance, in percent, that one gene of a child goes through the die of the mutation. */
@@ -148,11 +148,12 @@ final class Genome {
     }
 
     /**
-     * Merges two chains of genes with the dice of the chromosomes: the dominant parent, one of the
-     * two drawn for every gene, gives seven genes in ten and the other two in ten, one in twenty
-     * comes from both and one in twenty disappears, so a chain keeps its length on average and the
-     * genes the two runs do not share go through the same dice. Once the chain is built it goes
-     * through the die of the mutation, which draws from the alphabet the chain itself uses.
+     * Merges two chains of genes with the dice of the chromosomes: one of the two parents is drawn
+     * once for the whole chain as the dominant one, giving seven genes in ten while the other gives
+     * two in ten, one in twenty comes from both and one in twenty disappears, so a chain keeps its
+     * length on average and the genes the two runs do not share go through the same dice. Once the
+     * chain is built it goes through the die of the mutation, which draws from the alphabet the
+     * chain itself uses.
      */
     private static byte[] mixed(byte[] one, byte[] other, byte[] symbols, Random random) {
         byte[] dominant = random.nextBoolean() ? one : other;
@@ -309,10 +310,10 @@ final class Genome {
     }
 
     /**
-     * What a chromosome watches for: a plant, one colour of plant, meat, another bacterium, the kind
-     * of bacterium it is, or nothing at all. Every one of them is looked for inside the influence of
-     * the anchor of the organism that carries it, and each carries the actions a chromosome of it
-     * can queue.
+     * What a chromosome watches for: a plant, one colour of plant, meat, another bacterium, a
+     * herbivore, a predator, or nothing at all. Every one of them is looked for inside the
+     * influence of the anchor of the organism that carries it, and each carries the actions a
+     * chromosome of it can queue.
      */
     enum Stimulus {
         /** Any plant: eating it, walking to it or away from it. */
@@ -343,10 +344,11 @@ final class Genome {
                 Action.ATTACK, Action.TURN_TO, Action.TURN_AWAY, Action.ADVANCE, Action.TURN_LEFT,
                 Action.TURN_RIGHT}),
         /**
-         * Another bacterium that feeds on meat: there is nothing to attack, because an attack leaves
-         * carnivores alone, so what is left is walking to it or away from it.
+         * Another bacterium that hunts: a carnivore that carries enough genes of attack to come out
+         * pure red. There is nothing to attack, because an attack leaves carnivores alone, so what
+         * is left is walking to it or away from it.
          */
-        CARNIVORE(0, new Action[] {
+        PREDATOR(0, new Action[] {
                 Action.TURN_TO, Action.TURN_AWAY, Action.ADVANCE, Action.TURN_LEFT, Action.TURN_RIGHT}),
         /**
          * No other bacterium within the influence: the stimulus of a bacterium on its own. It watches

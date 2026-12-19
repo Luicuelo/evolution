@@ -14,7 +14,7 @@ import evolution.Genome.Stimulus;
 final class Organism {
 
     /** Attack genes a carnivore needs to come out pure red: each gene of attack makes it redder. */
-    private static final int ATTACK_GENES_TO_RED = 3;
+    private static final int ATTACK_GENES_TO_RED = 4;
     /** Advance genes a genome needs to carry a flagellum: fewer than this and it has none. */
     private static final int FLAGELLUM_ADVANCES = 15;
 
@@ -142,7 +142,7 @@ final class Organism {
 
     /**
      * Colour of the bacterium. A carnivore is painted by what it carries: saddle brown, a reddish
-     * brown, with no gene of attack, redder with every gene of attack until three or more make it
+     * brown, with no gene of attack, redder with every gene of attack until four or more make it
      * pure red, and every channel dimmed by its share of carnivore, so one at the threshold is
      * painted dimmer than a full one. A herbivore is painted channel by channel from the plants
      * it can use: the yellow plant paints the red channel and the green one as well, because that
@@ -208,6 +208,12 @@ final class Organism {
     /** Whether the bacterium was born with a flagellum. */
     boolean isFlagellated() {
         return flagellated;
+    }
+
+    /** Whether it is a carnivore that carries enough genes of attack to come out pure red. */
+    boolean isPredator() {
+        return genome.getCarnivore() >= Simulation.CARNIVORE_SHARE
+                && genes(genome, Action.ATTACK) >= ATTACK_GENES_TO_RED;
     }
 
     /** Animated picture that trails behind the bacterium, or null when it has no flagellum. */

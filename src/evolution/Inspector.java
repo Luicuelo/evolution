@@ -1,9 +1,6 @@
 package evolution;
 
 import java.util.List;
-import java.util.Locale;
-
-import evolution.Genome.Action;
 
 import javafx.geometry.Insets;
 import javafx.scene.control.Label;
@@ -22,9 +19,10 @@ import javafx.scene.layout.VBox;
  * <p>The detail writes every chromosome of the genome, the ones it has not been given a gene for
  * yet as a dash: no chromosome is missing, an empty one is waiting for a mutation to fill it.
  *
- * <p>The actions are written with two letters and explained in a glossary at the foot of the
- * panel, and the plants and the carnivore by the letter of their gene, so that a run of eight
- * actions still fits in one line of the column.
+ * <p>The actions are written with two letters, explained in the legend over the buttons of the
+ * mean genome panel, which is always visible and serves both panels, and the plants and the
+ * carnivore by the letter of their gene, so that a run of eight actions still fits in one line of
+ * the column.
  *
  * <p>The list is rebuilt on every picture, because the bacteria of the square move, are born and
  * die under it; the chosen one is kept as long as it is still inside.
@@ -41,13 +39,10 @@ final class Inspector extends VBox {
     private static final int LIST_HEIGHT = 80;
     /** Columns the name of a stimulus is padded to, so that its run of actions lines up. */
     private static final int STIMULUS_WIDTH = 10;
-    /** Columns given to each half of the glossary. */
-    private static final int GLOSSARY_WIDTH = 16;
 
     private final Label title = new Label();
     private final ListView<Organism> bacteria = new ListView<>();
     private final TextArea detail = new TextArea();
-    private final Label glossaryLabel = new Label(glossary());
 
     Inspector() {
         setSpacing(4);
@@ -67,11 +62,10 @@ final class Inspector extends VBox {
         detail.setEditable(false);
         detail.setWrapText(true);
         detail.setStyle("-fx-font-family: monospace; -fx-font-size: 11px;");
-        glossaryLabel.setStyle("-fx-font-family: monospace; -fx-font-size: 10px;");
         VBox.setVgrow(detail, Priority.ALWAYS);
         bacteria.getSelectionModel().selectedItemProperty()
                 .addListener((property, previous, chosen) -> detail.setText(describe(chosen)));
-        getChildren().addAll(title, bacteria, detail, glossaryLabel);
+        getChildren().addAll(title, bacteria, detail);
     }
 
     /**
@@ -139,25 +133,6 @@ final class Inspector extends VBox {
             text.append('\n');
         }
         return text.toString();
-    }
-
-    /** The actions and the two letters each one is written with, in two columns. */
-    private static String glossary() {
-        Action[] actions = Action.values();
-        StringBuilder text = new StringBuilder();
-        for (int action = 0; action < actions.length; action += 2) {
-            text.append(pad(actions[action].getCode() + " " + spoken(actions[action]),
-                    GLOSSARY_WIDTH));
-            text.append(actions[action + 1].getCode()).append(' ')
-                    .append(spoken(actions[action + 1])).append('\n');
-        }
-        text.setLength(text.length() - 1);
-        return text.toString();
-    }
-
-    /** The name of an action as the glossary reads it. */
-    private static String spoken(Action action) {
-        return action.name().toLowerCase(Locale.ROOT).replace('_', ' ');
     }
 
     /** A chain of genes as letters: Y, G and B for the plants and H and C for the carnivores. */

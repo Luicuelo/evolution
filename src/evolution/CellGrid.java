@@ -242,7 +242,9 @@ final class CellGrid {
     /**
      * Leaves the meat of a bacterium that died on a square of {@code side} by {@code side} cells,
      * the anchor on its first one, each one with the given life and over the edges of the closed
-     * world as well. A corpse with no life at all leaves nothing behind.
+     * world as well. Where a cell already holds meat it keeps the greater of the two lives, so a
+     * corpse never lowers the meat that was there. A corpse with no life at all leaves nothing
+     * behind.
      */
     void dropMeat(int cellX, int cellY, int side, int life) {
         if (life <= 0) {
@@ -252,10 +254,11 @@ final class CellGrid {
             for (int column = 0; column < side; column++) {
                 int y = wrap(cellY + row, rows());
                 int x = wrap(cellX + column, columns());
-                if (meat[y][x] == 0) {
+                int had = meat[y][x] & 0xFF;
+                if (had == 0) {
                     meatCellCount++;
                 }
-                meat[y][x] = (byte) life;
+                meat[y][x] = (byte) Math.max(had, life);
             }
         }
     }

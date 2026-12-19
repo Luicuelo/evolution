@@ -85,6 +85,14 @@ final class WorldRenderer {
         return simulation.census();
     }
 
+    /**
+     * Sums of genes of every action of every stimulus over the living bacteria of one kind: see
+     * {@link Simulation#genes(Simulation.Kind)}.
+     */
+    int[][] genes(Simulation.Kind kind) {
+        return simulation.genes(kind);
+    }
+
     /** Cells of the world holding one plant: see {@link CellGrid#plants(int)}. */
     int plants(int species) {
         return cells.plants(species);
